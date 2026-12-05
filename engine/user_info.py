@@ -96,7 +96,7 @@ def apply(doc, patch):
         fact = find(doc["facts"], key, "fact")
         if op == "remove_fact":
             doc["facts"].remove(fact)
-            doc["removed"].append({k: fact[k] for k in ("id", "source", "quote", "message_keys")})
+            doc["removed"].append({k: fact[k] for k in ("id", "section", "source", "quote", "message_keys")})
         elif op == "edit_fact":
             fact.update(fact=nonempty(patch.get("text"), "fact text"), status="edited")
         else:
