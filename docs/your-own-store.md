@@ -97,3 +97,28 @@ By default (`keeps_history = True`), a store keeps every version of an entry and
 - `history()` does not need to be implemented when `keeps_history = False`.
 
 Default stores (`keeps_history = True`, or attribute omitted) keep today's versioned and set-aside behaviour unchanged.
+
+## You notebook
+
+Run `python3 engine/nightly.py --root SAVED_CHATS --out found` to fill You from
+browser captures and Claude, ChatGPT, and Grok exports. Add the existing People
+arguments to run both steps. A People-only command needs no changes. The first
+You run starts at the beginning. Each saved batch
+resumes from its own checkpoint, including when you add an older export later.
+`found/you-status.json` lists inputs, their state and the last time each was read.
+
+For a custom `--source`, use `--owner-author SITE=ACCOUNT_ID` for each surface
+that should feed You. The source's `read({})` supplies full history. In addition
+to the existing message fields, supply `site` and `conversation_id` when possible.
+The default site name is `source`. `sender_id` must match the configured account.
+An assistant message can supply context when its `role` or `sender` is
+`assistant`. The configured model command receives these chat turns for
+extraction. Use a local model command for chats that must stay on this computer.
+
+Open **You** from the local dashboard to manage the notebook, or list its
+sections with `python3 engine/user_info.py --out found show`. To save a starting
+page section by command, pass its section id and send the text on standard input.
+
+```sh
+python3 engine/user_info.py --out found save-starting-page about < starting-page.txt
+```

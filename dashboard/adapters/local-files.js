@@ -27,6 +27,8 @@ export function createLocalFilesAdapter({ baseUrl = '/api', fetchImpl } = {}) {
   const rev = (id) => (revs.has(id) ? { rev: revs.get(id) } : {})
 
   return {
+    readNotebook: () => call('/you'),
+    changeNotebook: (patch) => send('PATCH', '/you', patch),
     listPeople: () => call('/people'),
     createPerson: refuse,
     updatePerson: refuse,

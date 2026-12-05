@@ -12,8 +12,13 @@
             suggestions.json   values for a card's fixed fields, waiting for `review.py accept`
             cursor.json        {"last_said_at": ..., "last_ids": [...]}: the newest time already read, and the ids read at that time
             status.json        what the last run did; rejected.jsonl: every item turned away, with the reason
---owner   a person who owns this record (repeatable; also SCRIPTORIUM_OWNERS, comma-separated). Facts about an
-          owner are never kept.
+--owner   a person who owns this record (repeatable; also SCRIPTORIUM_OWNERS, comma-separated). Owner facts
+          stay out of person cards.
+--root    enable the owner notebook and read saved chats and account exports in this folder.
+--owner-author SITE=ID   the owner's account id for a surface read from --source (repeatable).
+
+The You step reads all available history the first time. It saves you.json and you-status.json alongside the
+People output. Run with --root and no People inputs to fill only the notebook.
 
 Only messages newer than the cursor go to the model, per person they name (in batches of 60 messages). The cursor moves forward only after
 every result is written and no person failed; a failed run leaves it where it was, so the next run reads the same
@@ -32,6 +37,7 @@ import write_memories as wm  # noqa: E402
 import found_in_chats as fc  # noqa: E402
 import suggest_fields as sf  # noqa: E402
 import roster as rr  # noqa: E402
+import read_owner  # noqa: E402
 
 CARD_PREFIX, CARD_SUFFIX = "person-", ".json"
 
@@ -209,18 +215,49 @@ class FileSink:
 
 
 def run(export, cards_dir, out, owners=(), model_cmd=None, model=wm.DEFAULT_MODEL, timezone=None, timeout=600,
-        prompt_path=None, source=None, sink=None, settle_minutes=0, per_person_cap=None):
+        prompt_path=None, source=None, sink=None, settle_minutes=0, per_person_cap=None, *,
+        root=None, owner_authors=None):
     """Returns (summary line, ok). source and sink replace the export/cards-folder and results-folder defaults.
     Unlike the roster runner's own defaults (10 minutes, 60 per person), this command waits for nothing and caps
     nothing unless asked."""
     fc.DAY_TZ = timezone or None            # no zone: a fact's day is the timestamp's own calendar date
     os.makedirs(out, exist_ok=True)
     model_cmd = model_cmd or fc.MODEL_CMD_TEMPLATE.format(model=wm.shlex.quote(model))
-    source = source or FileSource(export, cards_dir, out)
-    sink = sink or FileSink(out)
-    st = rr.run_roster(source, sink, out, model_cmd=model_cmd, owners=owners, prompt_path=prompt_path,
-                       settle_minutes=settle_minutes, per_person_cap=per_person_cap, timeout=timeout,
-                       lock_path=os.path.join(out, ".lock"))
+    read_notebook = root is not None or bool(owner_authors)
+    if read_notebook and root is None and export:
+        root = os.path.dirname(os.path.abspath(export))
+    people_line, people_ok = "", True
+    if source is not None or (export and cards_dir):
+        try:
+            st = rr.run_roster(source if source is not None else FileSource(export, cards_dir, out),
+                               sink if sink is not None else FileSink(out), out, model_cmd=model_cmd, owners=owners,
+                               prompt_path=prompt_path, settle_minutes=settle_minutes, per_person_cap=per_person_cap,
+                               timeout=timeout, lock_path=os.path.join(out, ".lock"))
+            people_line, people_ok = people_summary(st, cards_dir)
+            if st["reason"] == "no_cards" and read_notebook:
+                people_ok = True
+        except NightlyError as e:
+            if not read_notebook:
+                raise
+            people_line, people_ok = str(e), False
+    if not read_notebook:
+        return people_line, people_ok
+    owner = read_owner.run(out, root=root, export=export, source=source, authors=owner_authors or {},
+                           model_cmd=model_cmd, timeout=timeout, settle_minutes=settle_minutes, timezone=timezone)
+    parts = [people_line] if people_line else []
+    parts.append("You: %d messages read, %d facts saved, %d batches" %
+                 (owner["messages"], owner["facts"], owner["batches"]))
+    if owner.get("error"):
+        parts.append(owner["error"])
+    if owner["undated"] or owner["waiting"]:
+        parts.append("%d undated, %d waiting to settle" % (owner["undated"], owner["waiting"]))
+    for item in owner["inputs"]:
+        parts.append("%s %s: %s (last read %s)" %
+                     (item["kind"], item["input"], item["state"], item["last_read"] or "never"))
+    return "; ".join(parts), people_ok and owner["ok"]
+
+
+def people_summary(st, cards_dir):
     since = ("after %s" % st["cursor_before"]) if st["cursor_before"] else "no cursor yet, so all messages"
     note = ("; %d messages had no time and were not read; cursor not moved" % st["undated"]) if st["undated"] else ""
     waits = ("; " + "; ".join(n for n in st["notes"] if "wait for the next run" in n)) if st["held"] or st["waiting_to_settle"] else ""
@@ -248,6 +285,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--export", default=None, help="a Claude-format conversations.json (not needed with --source)")
     ap.add_argument("--cards", default=None, help="the folder of person-<key>.json cards (not needed with --source)")
+    ap.add_argument("--root", help="enable You and read the saved chats and account exports in this folder")
+    ap.add_argument("--owner-author", action="append", default=[], metavar="SITE=ID",
+                    help="owner's account id for a --source surface, 'source' when no site is supplied (repeatable)")
     ap.add_argument("--out", required=True, help="the folder for facts/, suggestions.json, cursor.json, status.json and rejected.jsonl")
     ap.add_argument("--source", default=None, metavar="MODULE:ATTR",
                     help="your own message source (read(cursor) and cards()) instead of --export/--cards; see CONTRACT.md")
@@ -267,8 +307,18 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--found-prompt", default=None, help="a prompt file of your own for the roster step")
     a = ap.parse_args(argv)
-    if not a.source and not (a.export and a.cards):
-        ap.error("give --export and --cards, or your own --source")
+    if not a.source and not a.root and not (a.export and a.cards):
+        ap.error("give --root for You, --export and --cards for People, or --source")
+    if a.cards and not (a.export or a.source):
+        ap.error("--cards needs --export or --source")
+    authors = {}
+    for spec in a.owner_author:
+        site, _, author = spec.partition("=")
+        if not site.strip() or not author.strip():
+            ap.error("--owner-author needs SITE=ID")
+        if not a.source:
+            ap.error("--owner-author needs --source")
+        authors[site.strip()] = author.strip()
     if a.settle_minutes < 0 or (a.per_person_cap is not None and a.per_person_cap < 1):
         ap.error("--settle-minutes must be 0 or more and --per-person-cap 1 or more")
     if a.timezone:
@@ -282,7 +332,7 @@ def main(argv=None):
         source = rr.load_ref(a.source, ("read", "cards")) if a.source else None
         sink = rr.load_ref(a.sink, ("write",)) if a.sink else None
         line, ok = run(a.export, a.cards, a.out, owners, a.model_cmd, a.model, a.timezone, a.timeout, a.found_prompt,
-                       source, sink, a.settle_minutes, a.per_person_cap)
+                       source, sink, a.settle_minutes, a.per_person_cap, root=a.root, owner_authors=authors)
     except NightlyError as e:
         print("nightly: %s" % e, file=sys.stderr)
         return 1

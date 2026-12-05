@@ -115,10 +115,14 @@ export async function loadFacts(outDir, key) {
 }
 
 /** Runs review.py with python3 and no shell. Resolves { code, stdout, stderr }. */
-export function runPython(args) {
+export function runPython(args, input) {
   return new Promise((done) => {
     let child
-    try { child = spawn('python3', args, { stdio: ['ignore', 'pipe', 'pipe'] }) } catch (e) { done({ code: 127, stdout: '', stderr: String(e.message) }); return }
+    try { child = spawn('python3', args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }) } catch (e) { done({ code: 127, stdout: '', stderr: String(e.message) }); return }
+    if (input !== undefined) {
+      child.stdin.on('error', () => {}) // A child that exited early reports its error through its exit code.
+      child.stdin.end(input)
+    }
     let stdout = ''; let stderr = ''
     child.stdout.on('data', (c) => { stdout += c })
     child.stderr.on('data', (c) => { stderr += c })
@@ -152,6 +156,13 @@ export function createLocalHost({ cards, out, engine = findEngine(), root = reso
   async function api(req, res, url) {
     const path = url.pathname
     const m = req.method
+    if (path === '/api/you' && (m === 'GET' || m === 'PATCH')) {
+      const args = [join(dirname(engine), 'user_info.py'), '--out', out]
+      const r = m === 'GET'
+        ? await run([...args, 'show'])
+        : await run([...args, 'change'], JSON.stringify(await body(req)))
+      return r.code === 0 ? json(res, 200, JSON.parse(r.stdout)) : failed(res, r)
+    }
     if (path === '/api/people' && m === 'GET') return json(res, 200, { people: await loadPeople(cards, out) })
     if (path === '/api/suggestions' && m === 'GET') return json(res, 200, { suggestions: [...await loadSuggestions(out), ...await loadHeld(review)] })
     let hit = path.match(/^\/api\/suggestions\/(\d+)\/(accept|dismiss)$/)
@@ -200,7 +211,7 @@ export function createLocalHost({ cards, out, engine = findEngine(), root = reso
     try {
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
       if (req.method !== 'GET') { res.writeHead(405).end(); return }
-      const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
+      const name = ['/', '/people', '/you'].includes(url.pathname) ? 'index.html' : url.pathname.slice(1)
       if (!['index.html', 'main.js', 'main.css'].includes(name)) { res.writeHead(404).end(); return }
       try {
         const data = await readFile(resolve(root, name))

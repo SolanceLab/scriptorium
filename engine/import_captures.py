@@ -106,16 +106,24 @@ def _grok_files(root):
     return grok.find_backend(root)
 
 
-def find_sources(root):
+def find_sources(root, *, report=None, extra_export=None):
     """({(site, id): [source, ...]}, [problem text]) from the capture files and conversations.json in root."""
     found, problems = {}, []
+
+    def record(kind, name, sites=(), error=None):
+        if report is not None:
+            report.append({"kind": kind, "input": name, "sites": list(sites),
+                           "state": "unreadable" if error else "read", "error": error})
+
     for name in sorted(os.listdir(root)):
-        if cf.parse_name(name) is None:
+        parsed = cf.parse_name(name)
+        if parsed is None:
             continue
         try:
             cap = cf.read_capture(os.path.join(root, name))
         except cf.CaptureError as e:
             problems.append(str(e))
+            record("capture", name, [parsed[0]], "Invalid or unreadable capture")
             continue
         msgs = cap["messages"]
         if isinstance(cap["branch"], list) and cap["branch"]:
@@ -123,7 +131,12 @@ def find_sources(root):
             msgs = [m for m in msgs if not m["id"] or m["id"] in keep]
         found.setdefault((cap["site"], cap["conversation_id"]), []).append(
             {"from": name, "title": cap["title"], "messages": _prepare(msgs)})
-    for rel in _export_files(root):
+        record("capture", name, [cap["site"]])
+    exports = _export_files(root)
+    if extra_export and extra_export not in exports and os.path.lexists(os.path.join(root, extra_export)):
+        exports.append(extra_export)
+    for rel in exports:
+        expected = ["chatgpt"] if os.path.basename(rel) == CHATGPT_EXPORT else []
         try:
             with open(os.path.join(root, rel), encoding="utf-8") as f:
                 convs = json.load(f)
@@ -131,7 +144,9 @@ def find_sources(root):
                 raise ValueError("not a list")
         except (OSError, ValueError) as e:
             problems.append(f"{rel}: cannot be read ({e})")
+            record("export", rel, expected, "Invalid or unreadable export")
             continue
+        sites = set()
         for conv in convs:
             if not isinstance(conv, dict):
                 continue
@@ -141,9 +156,12 @@ def find_sources(root):
                 site, (cid, title, msgs) = "claude", _from_claude_export(conv)
             else:
                 continue
+            sites.add(site)
             if cid:
                 found.setdefault((site, cid), []).append(
                     {"from": rel, "title": title, "messages": _prepare(msgs), "export": True})
+        record("export", rel, sorted(sites) or expected,
+               "Unknown export format" if convs and not sites else None)
     for rel in _grok_files(root):
         try:
             with open(os.path.join(root, rel), encoding="utf-8") as f:
@@ -152,6 +170,7 @@ def find_sources(root):
                 raise ValueError("conversations is not a list")
         except (OSError, ValueError, KeyError, TypeError) as e:
             problems.append(f"{rel}: cannot be read ({e})")
+            record("export", rel, ["grok"], "Invalid or unreadable export")
             continue
         for item in items:
             if not grok.is_grok(item) or item["conversation"].get("temporary") is True:
@@ -160,6 +179,8 @@ def find_sources(root):
             if cid:
                 found.setdefault(("grok", cid), []).append(
                     {"from": rel, "title": title, "messages": _prepare(msgs), "export": True})
+        record("export", rel, ["grok"],
+               "Unknown export format" if items and not any(grok.is_grok(item) for item in items) else None)
     return found, problems
 
 
