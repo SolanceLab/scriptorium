@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0 — 5 December 2026
+
+**You**: a notebook about the person themselves, so the AI knows them the way someone who stayed knows them. Each night the same run that keeps People cards up to date reads the owner's own messages from saved chats, the Claude, ChatGPT and Grok account exports, and your own store, and writes what they said about themselves straight in: no approval queue, each fact in their own words, with its date and the chat it came from. Turn it on with `nightly.py --root <folder>`; with no person cards it fills only the notebook.
+
+- Only the owner's words become facts, never the assistant's; in a group chat, only the owner's account (`--owner-author SITE=ID`).
+- A removed fact stays removed, an edited fact survives a re-read, and a fact can move between sections.
+- The first run reads all history and saves its place after each batch, so a long first read resumes where it stopped.
+- The **You** page (`make people-page`): the starting page by section, every fact with its date, source and an automatic badge, edit, remove and move per fact, a private switch per section, and the channels private sections stay out of. Antechamber 1.5.0 reads the notebook as a shelf and keeps private sections out of those channels.
+- An assistant can write the starting page with `engine/user_info.py save-starting-page`; the skill now covers the notebook.
+- People cards work as before.
+
 ## 2.0.0 — 23 November 2026
 
 Save your chats from the browser (`extension/`, `docs/browser-export.md`): a small Chrome extension that copies the one conversation you have open on Claude, ChatGPT or Grok into a file on your computer, only when you click. It shows the site, title, message count and whether the copy is complete before you save; a chat that is still being written, or whose earliest turns are missing, is refused rather than saved partly. The file, `capture-<site>-<chat id>.json`, goes in the same folder as your chat history; exporting the same chat again replaces that one file. Chats inside ChatGPT projects and custom GPTs work. Every picture and file in the chat is marked in place in the text; a second button, Save attachments, puts the originals in one zip beside the chat file (`capture-<site>-<chat id>-attachments.zip`), listing anything the site no longer has. The extension reads only claude.ai, chatgpt.com and grok.com, sends nothing anywhere else, and is unofficial: not affiliated with Anthropic, OpenAI or xAI. Install it with Chrome's Load unpacked.
