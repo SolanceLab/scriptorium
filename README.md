@@ -152,6 +152,12 @@ Your people, one card each, in your browser. What the nightly run found waits un
 
 <p align="center"><img src="docs/people-page.png" width="800" alt="The People page. Under Suggestions, for a person named Alma: a place, Lisbon, from the words 'Alma moved to Lisbon'; and a fact set aside to review, 'Used to live in Porto', with the reason (the sentence is in the past) and the words it came from. Each has an Accept and a Dismiss button."></p>
 
+## Updates
+
+Third-party marketplaces do not auto-update by default. To turn it on once: `/plugin` > Marketplaces > `solancelab` > Enable auto-update. To update manually: `claude plugin marketplace update solancelab` then `claude plugin update scriptorium@solancelab`, then restart. The engine updates with `git pull`.
+
+Once a day it checks GitHub for a newer version and sends nothing about you; `PLUGIN_UPDATE_CHECK=0` turns that off.
+
 ## Limits
 
 - A person gets a card after at least 2 sessions and 3 notes.
