@@ -23,7 +23,7 @@ Made by House of Solance · free for noncommercial use · credit required
 
 Scriptorium keeps your AI's journal and writes chat notes, and [Antechamber](https://github.com/SolanceLab/antechamber) finds notes and chat lines without writing anything.
 
-> 🆕 **New in 2.1.0:** **You**, a notebook about you that fills itself each night from your own words in your chats, with a page to edit it and private sections.
+> 🆕 **New in 2.2.0:** each chat is read once for notes, You and People together, at half price for a whole archive, and new people are proposed on the People page.
 
 <table>
 <tr>

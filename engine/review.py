@@ -12,6 +12,8 @@
     (remove-fact and edit-fact take --expect FINGERPRINT before the action: refused if fact N is no longer that fact)
 
 `list` prints the pending suggestions, each with its number, the person, the value and the exact words it rests on.
+A proposed new person (`write_people.py --propose`) is listed too: `accept N` creates their card in --cards,
+`dismiss N` keeps them from being proposed again.
 `accept N` writes the value into OUT/fields/<key>.json (a file write_people never rewrites; the card in --cards must
 exist) and marks the suggestion accepted. `dismiss N` marks it dismissed (it is not suggested again). Facts need no
 review: they sit in facts/<key>.json; `remove-fact KEY N` deletes the Nth fact (counting from 1) of that person; `edit-fact KEY N TEXT` replaces
@@ -340,13 +342,23 @@ def act(a):
         if not pend:
             print("nothing waiting")
         for s in pend:
+            if s.get("kind") == "person":
+                facts = (s.get("value") or {}).get("facts") or []
+                print("%d. new person: %s (in %s notes)" % (s["n"], s.get("name"), s.get("mentions")))
+                for f in facts[:3]:
+                    print("     %s\n     \"%s\"" % (f.get("fact"), f.get("quote")))
+                continue
             print("%d. %s: %s = %s\n     \"%s\"  (%s, %s)" % (
                 s["n"], s.get("name"), s.get("field"), json.dumps(s.get("value"), ensure_ascii=False),
                 s.get("quote"), s.get("source"), s.get("said_on")))
         return 0
     s = find_pending(sugs, a.number)
     if a.action == "accept":
-        apply_to_card(a.cards, a.out, s)      # card first: a failure leaves the suggestion pending
+        if s.get("kind") == "person":         # card first: a failure leaves the suggestion pending
+            import propose_people
+            propose_people.add_card(a.cards, a.out, s)
+        else:
+            apply_to_card(a.cards, a.out, s)
         s["status"] = "accepted"
     else:
         s["status"] = "dismissed"

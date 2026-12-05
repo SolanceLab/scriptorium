@@ -424,32 +424,44 @@ def _http_error_detail(exc, key):
     return status
 
 
-def call_api(model, key, prompt, timeout):
-    if key in prompt or key in model:
+def api_body(model, key, prompt, system):
+    """The Messages request body, the same for a single call and a batch request."""
+    if key in prompt or key in model or key in system:
         raise RuntimeError("Anthropic API request contains the API key outside its header")
-    body = {"model": model, "max_tokens": 16000, "system": SYSTEM_PROMPT,
+    body = {"model": model, "max_tokens": 16000, "system": system,
             "messages": [{"role": "user", "content": prompt}]}
-    req = request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode("utf-8"),
+    return body
+
+
+def api_request(url, key, body=None):
+    req = request.Request(url, data=None if body is None else json.dumps(body).encode("utf-8"),
                           headers={"anthropic-version": "2026-10-21", "content-type": "application/json"},
-                          method="POST")
+                          method="GET" if body is None else "POST")
     req.add_unredirected_header("X-api-key", key)
-    start = time.monotonic()
+    return req
+
+
+def api_fetch(req, key, timeout, load=json.load):
     try:
         with request.urlopen(req, timeout=timeout) as response:
-            message = json.load(response)
+            return load(response)
     except error.HTTPError as exc:
         raise ApiCallError(_redact(_http_error_detail(exc, key), key)) from None
     except HTTPException as exc:
         raise ApiCallError(_redact(f"Anthropic API request failed: {type(exc).__name__}", key)) from None
     except (OSError, ValueError) as exc:
         raise ApiCallError(_redact(f"Anthropic API request failed: {exc}", key)) from None
+
+
+def parse_message(message, key, duration_ms=None):
+    """(answer text, call record) from one Messages response."""
     if not isinstance(message, dict):
         raise ApiCallError("Anthropic API returned an invalid message")
     try:
         usage = message["usage"]
         actual_model = message["model"]
         rates = API_PRICES.get(actual_model)
-        record = {"models": [actual_model], "usage": usage, "duration_ms": round((time.monotonic() - start) * 1000)}
+        record = {"models": [actual_model], "usage": usage, "duration_ms": duration_ms}
         if rates is not None:
             record["total_cost_usd"] = (
                 usage["input_tokens"] * rates[0] + usage["output_tokens"] * rates[1]) / 1_000_000
@@ -472,6 +484,13 @@ def call_api(model, key, prompt, timeout):
     return _redact(answer, key), record
 
 
+def call_api(model, key, prompt, timeout, *, system=SYSTEM_PROMPT):
+    req = api_request("https://api.anthropic.com/v1/messages", key, api_body(model, key, prompt, system))
+    start = time.monotonic()
+    message = api_fetch(req, key, timeout)
+    return parse_message(message, key, round((time.monotonic() - start) * 1000))
+
+
 def unwrap(stdout):
     """(answer text, call record). Claude Code's --output-format json envelope gives the answer in `result` and says
     which model ran and what it cost; any other output is the answer itself, with an empty record."""
@@ -481,12 +500,15 @@ def unwrap(stdout):
         return stdout, {}
     if not (isinstance(env, dict) and env.get("type") == "result" and "result" in env):
         return stdout, {}
-    if env.get("is_error"):
-        raise RuntimeError(f"model reported an error: {str(env.get('result'))[:300]}")
     rec = {"models": sorted((env.get("modelUsage") or {}).keys()) or None,
            "usage": env.get("usage"), "total_cost_usd": env.get("total_cost_usd"),
            "duration_ms": env.get("duration_ms"), "session_id": env.get("session_id")}
-    return str(env.get("result") or ""), {k: v for k, v in rec.items() if v is not None}
+    rec = {k: v for k, v in rec.items() if v is not None}
+    if env.get("is_error"):
+        exc = RuntimeError(f"model reported an error: {str(env.get('result'))[:300]}")
+        exc.record = rec
+        raise exc
+    return str(env.get("result") or ""), rec
 
 
 def _repair_quote(thread, messages, id_counts):

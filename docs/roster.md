@@ -35,3 +35,21 @@ Then open http://127.0.0.1:8788/. It reads your card files and the `found` folde
 
 ![People page](people.png)
 (sample people)
+
+## New people
+
+Someone who comes up in at least 2 chats but has no card can be proposed. The nightly run does this by itself when it has your notes folder and your cards:
+
+```
+python3 engine/nightly.py --export conversations.json --cards people --out found --notes notes --owner "Your Name"
+```
+
+Each night the model reads only the notes that are new or changed since the last pass (kept in `found/propose-cursor.json`); none means no model call, and nothing is read until your notes cover at least 2 chats. The other notes are searched for the person's name on your computer. The run says `new people proposed: N`. If you use `--root`, `<root>/notes` is found without `--notes`.
+
+For a first pass over a whole archive, run it yourself:
+
+```
+python3 engine/write_people.py --propose --export conversations.json --memories notes --cards people --out found --owner "Your Name"
+```
+
+The model reads your notes, not your chats (the export is only used on your computer to check each quote). Each person waits under Suggestions on the People page (or in `review.py list`): **Add card** creates `people/person-<name>.json`, **Dismiss** keeps them from being proposed again.

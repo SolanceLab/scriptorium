@@ -16,6 +16,8 @@
           stay out of person cards.
 --root    enable the owner notebook and read saved chats and account exports in this folder.
 --owner-author SITE=ID   the owner's account id for a surface read from --source (repeatable).
+--notes   the chat notes folder (default: <root>/notes when it exists). With --cards, people who recur in the notes
+          and have no card are proposed in suggestions.json; only new or changed notes go to the model.
 
 The You step reads all available history the first time. It saves you.json and you-status.json alongside the
 People output. Run with --root and no People inputs to fill only the notebook.
@@ -67,7 +69,7 @@ def load_messages(export_path):
     return [m for m in out if seen[m["id"]] == 1]
 
 
-def load_person_cards(cards_dir, out=None):
+def load_person_cards(cards_dir, out=None, *, unreadable=None):
     """person-<key>.json files into found_in_chats' card shape. id is the key from the file name; fixed fields come
     from the card's own `fields` object and from OUT/fields/<key>.json (where review.py accept writes them, a file
     write_people never touches)."""
@@ -81,8 +83,10 @@ def load_person_cards(cards_dir, out=None):
         try:
             doc = read_json(path, {})
         except NightlyError:
-            continue
+            doc = None
         if not isinstance(doc, dict):
+            if unreadable is not None:
+                unreadable.append(name)
             continue
         key = name[len(CARD_PREFIX):-len(CARD_SUFFIX)]
         mems = [m for m in doc.get("memories") or [] if isinstance(m, dict)]
@@ -99,6 +103,8 @@ def load_person_cards(cards_dir, out=None):
             try:
                 accepted = read_json(os.path.join(out, "fields", key + ".json"), {})
             except NightlyError:
+                if unreadable is not None:
+                    unreadable.append("fields/" + key + ".json")
                 accepted = {}
             if isinstance(accepted, dict):
                 if isinstance(accepted.get("aka"), list):
@@ -216,12 +222,43 @@ class FileSink:
 
 def run(export, cards_dir, out, owners=(), model_cmd=None, model=wm.DEFAULT_MODEL, timezone=None, timeout=600,
         prompt_path=None, source=None, sink=None, settle_minutes=0, per_person_cap=None, *,
-        root=None, owner_authors=None):
+        root=None, owner_authors=None, first_person=None, notes=None):
     """Returns (summary line, ok). source and sink replace the export/cards-folder and results-folder defaults.
     Unlike the roster runner's own defaults (10 minutes, 60 per person), this command waits for nothing and caps
     nothing unless asked."""
     fc.DAY_TZ = timezone or None            # no zone: a fact's day is the timestamp's own calendar date
     os.makedirs(out, exist_ok=True)
+    chats_root, own_cmd = root, model_cmd
+    if notes is None and root and os.path.isdir(os.path.join(root, "notes")):
+        notes = os.path.join(root, "notes")          # where one_read.py writes them by default
+
+    def new_people(line, ok):
+        if not (notes and cards_dir):
+            return line, ok
+        import propose_people                        # imported here: it imports this module
+        import write_people as wp
+        cmd = own_cmd or wp.MODEL_CMD_TEMPLATE.format(model=wm.shlex.quote(model))
+        added, error = None, None
+        try:
+            res = propose_people.propose_new(notes, cards_dir, out, cmd, timeout, timezone, owners, export=export,
+                                             root=chats_root, source=source)
+            if res.get("error"):
+                error = "model call"
+            else:
+                added = res["proposed"]
+        except Exception as e:                       # what is already saved stays saved
+            error = type(e).__name__                 # the message could carry note text
+        said = "new people proposed: %d" % added if error is None else "new people step failed (%s)" % error
+        try:
+            with rr.Lock(os.path.join(out, ".lock")):
+                path = os.path.join(out, rr.STATUS_FILE)
+                st = read_json(path, {})
+                st.update(new_people_proposed=added, new_people_error=error)
+                wm.write_atomic(path, st)
+        except Exception as e:
+            said += "; status.json not updated (%s)" % type(e).__name__
+        return "; ".join(p for p in (line, said) if p), ok
+
     model_cmd = model_cmd or fc.MODEL_CMD_TEMPLATE.format(model=wm.shlex.quote(model))
     read_notebook = root is not None or bool(owner_authors)
     if read_notebook and root is None and export:
@@ -241,12 +278,15 @@ def run(export, cards_dir, out, owners=(), model_cmd=None, model=wm.DEFAULT_MODE
                 raise
             people_line, people_ok = str(e), False
     if not read_notebook:
-        return people_line, people_ok
+        return new_people(people_line, people_ok)
     owner = read_owner.run(out, root=root, export=export, source=source, authors=owner_authors or {},
-                           model_cmd=model_cmd, timeout=timeout, settle_minutes=settle_minutes, timezone=timezone)
+                           model_cmd=model_cmd, timeout=timeout, settle_minutes=settle_minutes, timezone=timezone,
+                           first_person=first_person)
     parts = [people_line] if people_line else []
     parts.append("You: %d messages read, %d facts saved, %d batches" %
                  (owner["messages"], owner["facts"], owner["batches"]))
+    if owner["skipped_no_first_person"]:
+        parts[-1] += " · %d skipped (no first-person word)" % owner["skipped_no_first_person"]
     if owner.get("error"):
         parts.append(owner["error"])
     if owner["undated"] or owner["waiting"]:
@@ -254,7 +294,7 @@ def run(export, cards_dir, out, owners=(), model_cmd=None, model=wm.DEFAULT_MODE
     for item in owner["inputs"]:
         parts.append("%s %s: %s (last read %s)" %
                      (item["kind"], item["input"], item["state"], item["last_read"] or "never"))
-    return "; ".join(parts), people_ok and owner["ok"]
+    return new_people("; ".join(parts), people_ok and owner["ok"])
 
 
 def people_summary(st, cards_dir):
@@ -286,6 +326,7 @@ def main(argv=None):
     ap.add_argument("--export", default=None, help="a Claude-format conversations.json (not needed with --source)")
     ap.add_argument("--cards", default=None, help="the folder of person-<key>.json cards (not needed with --source)")
     ap.add_argument("--root", help="enable You and read the saved chats and account exports in this folder")
+    ap.add_argument("--notes", help="chat notes folder, to propose new people (default: <root>/notes; needs --cards)")
     ap.add_argument("--owner-author", action="append", default=[], metavar="SITE=ID",
                     help="owner's account id for a --source surface, 'source' when no site is supplied (repeatable)")
     ap.add_argument("--out", required=True, help="the folder for facts/, suggestions.json, cursor.json, status.json and rejected.jsonl")
@@ -306,11 +347,14 @@ def main(argv=None):
                     help="IANA time zone for the day a fact was said, e.g. Asia/Jakarta (default: the timestamp's own date)")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--found-prompt", default=None, help="a prompt file of your own for the roster step")
+    read_owner.add_first_person_flags(ap)
     a = ap.parse_args(argv)
     if not a.source and not a.root and not (a.export and a.cards):
         ap.error("give --root for You, --export and --cards for People, or --source")
     if a.cards and not (a.export or a.source):
         ap.error("--cards needs --export or --source")
+    if a.notes and not a.cards:
+        ap.error("--notes needs --cards (the folder of person cards)")
     authors = {}
     for spec in a.owner_author:
         site, _, author = spec.partition("=")
@@ -332,7 +376,8 @@ def main(argv=None):
         source = rr.load_ref(a.source, ("read", "cards")) if a.source else None
         sink = rr.load_ref(a.sink, ("write",)) if a.sink else None
         line, ok = run(a.export, a.cards, a.out, owners, a.model_cmd, a.model, a.timezone, a.timeout, a.found_prompt,
-                       source, sink, a.settle_minutes, a.per_person_cap, root=a.root, owner_authors=authors)
+                       source, sink, a.settle_minutes, a.per_person_cap, root=a.root, owner_authors=authors,
+                       first_person=a.first_person, notes=a.notes)
     except NightlyError as e:
         print("nightly: %s" % e, file=sys.stderr)
         return 1

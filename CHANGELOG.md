@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0 — 5 December 2026
+
+**Read each chat once.** One model call per chat writes its chat note, the owner's You facts and People facts together, after code drops messages that cannot hold a fact, and the Message Batches API halves the price for a whole archive. New people who recur in your notes are proposed on the People page.
+
+- The nightly run proposes new people by itself when it has your notes folder (`--notes`, or `<root>/notes`) and your cards. Only new or changed notes go to the model.
+- `write_people.py --propose` proposes people who recur in your chat notes but have no card. They wait under Suggestions on the People page: Add card or Dismiss.
+- `one_read.py` fills chat notes, You and People together. Long chats are read in pieces and merged into one note. Reruns resume from saved progress. `--dry-run` lists the pieces and estimated input tokens. `--max-usd` stops before a call would exceed the estimated budget. `--api --batch --submit` and `--api --batch --collect` make the same calls through Anthropic's Message Batches API at half price.
+- You skips messages without a first-person word, including bare replies such as “yes”. Set `SCRIPTORIUM_FIRST_PERSON` to a comma-separated replacement list or `off`.
+
 ## 2.1.0 — 5 December 2026
 
 **You**: a notebook about the person themselves, so the AI knows them the way someone who stayed knows them. Each night the same run that keeps People cards up to date reads the owner's own messages from saved chats, the Claude, ChatGPT and Grok account exports, and your own store, and writes what they said about themselves straight in: no approval queue, each fact in their own words, with its date and the chat it came from. Turn it on with `nightly.py --root <folder>`; with no person cards it fills only the notebook.

@@ -20,6 +20,7 @@ The cursor moves only when no person failed, every message had a time, the sink 
 deferred nothing. Items the engine or the sink rejected do not hold it: they are kept in rejected.jsonl.
 """
 import datetime as dt
+import hashlib
 import importlib
 import json
 import os
@@ -50,6 +51,34 @@ def read_json(path, default):
         return default
     except (OSError, ValueError) as e:
         raise RosterError("cannot read %s: %s" % (path, e))
+
+
+PEOPLE_READ_FILE = "people-read.json"
+
+
+def people_read_key(card_id, message):
+    parts = [str(card_id), str(message["id"]), message["text"]]
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def load_people_read(state_dir):
+    keys = read_json(os.path.join(state_dir, PEOPLE_READ_FILE), [])
+    if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+        raise RosterError("invalid People read ledger")
+    return set(keys)
+
+
+def save_people_read(state_dir, keys):
+    wm.write_atomic(os.path.join(state_dir, PEOPLE_READ_FILE), sorted(keys))
+
+
+def unread_people(cards, per_person, keys):
+    pending = {}
+    for i, msgs in per_person.items():
+        unread = [m for m in msgs if people_read_key(cards[i].get("id"), m) not in keys]
+        if unread:
+            pending[i] = unread
+    return pending
 
 
 # ---- the lock -------------------------------------------------------------------------------------------------
@@ -301,6 +330,9 @@ def _run(st, source, sink, path, model_cmd, owners, prompt_path, settle_minutes,
         st.update(reason="no_cards", error="no person cards")
         return
     per_person = fc.group_messages(cards, new, owners, cap=None)
+    ledger = load_people_read(os.path.dirname(path(CURSOR_FILE)))
+    if ledger:
+        per_person = unread_people(cards, per_person, ledger)
     held = []
     if per_person_cap is not None:
         for i, msgs in list(per_person.items()):

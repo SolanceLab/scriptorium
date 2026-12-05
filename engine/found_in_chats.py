@@ -464,44 +464,28 @@ def roster_others(cards, i, owners=()):
     return out
 
 
-def find(cards, messages, model_cmd, timeout=600, only=None, limit_people=None, owners=(), prompt_path=None):
-    with open(prompt_path or PROMPT_FILE, encoding="utf-8") as f:
-        template = f.read()
-    only_l = {str(o).casefold() for o in (only or [])}
-    res = {"people_seen": 0, "facts": [], "field_suggestions": [], "rejected": [], "errors": []}
-    seen = set()
-    shared = shared_names(cards)
-    for i, msgs in group_messages(cards, messages, owners, cap=None).items():
-        card = cards[i]
-        if only_l and str(card.get("name", "")).casefold() not in only_l and str(card.get("id", "")).casefold() not in only_l:
+def take(res, seen, cards, i, by_id, items, owners):
+    card = cards[i]
+    who = {"person_id": card.get("id"), "name": card.get("name")}
+    names = own_names(card, shared_names(cards))
+    others = roster_others(cards, i, owners)
+    for it in items:
+        kind, entry, why = check_fact(card, by_id, it, names, others, owners)
+        if not entry:
+            g = it if isinstance(it, dict) else {}
+            res["rejected"].append(dict(who, fact=g.get("fact"), field=g.get("field"), value=g.get("value"),
+                                        quote=g.get("quote"), message_id=g.get("message_id"), why=why))
             continue
-        if limit_people is not None and res["people_seen"] >= limit_people:
-            break
-        res["people_seen"] += 1
-        who = {"person_id": card.get("id"), "name": card.get("name")}
-        for start in range(0, len(msgs), MAX_PER_PERSON):   # a backlog is read in batches; nothing is dropped
-            batch = msgs[start:start + MAX_PER_PERSON]
-            by_id = {str(m["id"]): m for m in batch}
-            try:
-                text, _rec = wm.unwrap(wm.call_model(model_cmd, build_prompt(template, card, batch, owners), timeout))
-                items = parse_facts(text)
-            except Exception as e:                    # one person failing never stops the run
-                res["errors"].append(dict(who, error=str(e)[:300] or type(e).__name__))
-                continue
-            for it in items:
-                kind, entry, why = check_fact(card, by_id, it, own_names(card, shared), roster_others(cards, i, owners), owners)
-                if not entry:
-                    g = it if isinstance(it, dict) else {}
-                    res["rejected"].append(dict(who, fact=g.get("fact"), field=g.get("field"), value=g.get("value"),
-                                                quote=g.get("quote"), message_id=g.get("message_id"), why=why))
-                    continue
-                key = (str(card.get("id")), _norm(entry["quote"]).lower(), entry.get("field", ""),
-                       json.dumps(entry.get("value"), sort_keys=True, default=str).lower(),
-                       _norm(entry.get("fact", "")).lower())
-                if key in seen:
-                    continue
-                seen.add(key)
-                res["facts" if kind == "fact" else "field_suggestions"].append(dict(who, **entry))
+        key = (str(card.get("id")), _norm(entry["quote"]).lower(), entry.get("field", ""),
+               json.dumps(entry.get("value"), sort_keys=True, default=str).lower(),
+               _norm(entry.get("fact", "")).lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        res["facts" if kind == "fact" else "field_suggestions"].append(dict(who, **entry))
+
+
+def finish(res):
     vals = {}
     for e in res["field_suggestions"]:
         if e["field"] in sf.SCALAR_FIELDS:
@@ -520,6 +504,33 @@ def find(cards, messages, model_cmd, timeout=600, only=None, limit_people=None, 
         counts[r["why"]] = counts.get(r["why"], 0) + 1
     res["rejected_by_reason"] = counts
     return res
+
+
+def find(cards, messages, model_cmd, timeout=600, only=None, limit_people=None, owners=(), prompt_path=None):
+    with open(prompt_path or PROMPT_FILE, encoding="utf-8") as f:
+        template = f.read()
+    only_l = {str(o).casefold() for o in (only or [])}
+    res = {"people_seen": 0, "facts": [], "field_suggestions": [], "rejected": [], "errors": []}
+    seen = set()
+    for i, msgs in group_messages(cards, messages, owners, cap=None).items():
+        card = cards[i]
+        if only_l and str(card.get("name", "")).casefold() not in only_l and str(card.get("id", "")).casefold() not in only_l:
+            continue
+        if limit_people is not None and res["people_seen"] >= limit_people:
+            break
+        res["people_seen"] += 1
+        who = {"person_id": card.get("id"), "name": card.get("name")}
+        for start in range(0, len(msgs), MAX_PER_PERSON):   # a backlog is read in batches; nothing is dropped
+            batch = msgs[start:start + MAX_PER_PERSON]
+            by_id = {str(m["id"]): m for m in batch}
+            try:
+                text, _rec = wm.unwrap(wm.call_model(model_cmd, build_prompt(template, card, batch, owners), timeout))
+                items = parse_facts(text)
+            except Exception as e:                    # one person failing never stops the run
+                res["errors"].append(dict(who, error=str(e)[:300] or type(e).__name__))
+                continue
+            take(res, seen, cards, i, by_id, items, owners)
+    return finish(res)
 
 
 def main(argv=None):

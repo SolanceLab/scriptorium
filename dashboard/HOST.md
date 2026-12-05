@@ -50,6 +50,8 @@ A host whose adapter cannot edit cards says so, and the page hides what would fa
 
 A suggestion may also have `kind: 'fact'` and `value: { fact, why }` (a fact the nightly run set aside for the owner to check, shown as "Check by hand"). `accept` puts the fact on the person; how is up to the host's own API. Without `kind`, a suggestion is a card field, as before.
 
+A suggestion with `kind: 'person'` proposes someone who has no card: `person_name`, `mentions` (how many notes) and `value: { name, facts: [{ fact, quote, said_on, conversation_id }] }`. The page shows "New person" with up to 3 facts and the buttons Add card and Dismiss, which call `decideSuggestion` with `accept` and `dismiss`. `accept` creates the card.
+
 Facts and suggestions (listing, accepting, editing, removing) are not affected.
 
 ## labels (optional)

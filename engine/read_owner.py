@@ -30,11 +30,58 @@ BATCH_CHARS = 40000
 BATCH_SIZE = 60
 
 
+_FIRST_PERSON_TOKEN = re.compile(r"\w+(?:'\w+)*")
+FIRST_PERSON_WORDS = frozenset("i i'm im i've i'd i'll my me mine myself aku saya gue gw".split())
+
+
+def has_first_person(text, words):
+    return any(word in words for word in _FIRST_PERSON_TOKEN.findall(text.casefold().replace("’", "'")))
+
+
+def first_person_words(override=None):
+    value = os.environ.get("SCRIPTORIUM_FIRST_PERSON", "") if override is None else override
+    value = value.strip().casefold().replace("’", "'")
+    if value == "off":
+        return None
+    return frozenset(word.strip() for word in value.split(",") if word.strip()) or FIRST_PERSON_WORDS
+
+
+def add_first_person_flags(parser):
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--first-person-words", dest="first_person", metavar="LIST",
+                       help="replace the default first-person words with this comma-separated list")
+    group.add_argument("--no-first-person-filter", dest="first_person", action="store_const", const="off",
+                       help="read owner messages even without a first-person word")
+
+
+def filter_owner(messages, processed, words):
+    """Split unread turns into those to consider and those to checkpoint without a model."""
+    seen = set(processed)
+    kept, dropped = [], []
+    for msg in messages:
+        keys = msg["message_keys"]
+        if seen.intersection(keys):
+            continue
+        if words is not None and not has_first_person(msg["text"], words):
+            dropped.append(msg)
+            seen.update(keys)
+        else:
+            kept.append(msg)
+    return kept, dropped
+
+
+def mark_processed(doc, messages):
+    doc["processed"] = list(dict.fromkeys(doc["processed"] + [
+        key for msg in messages for key in msg["message_keys"]
+    ]))
+    return doc["processed"]
+
+
 def digest(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=True).encode("ascii")).hexdigest()
 
 
-def chat_messages(site, cid, messages):
+def chat_messages(site, cid, messages, *, with_context=False):
     """Keep the preceding answer from this copy of this chat, never from another thread."""
     previous = None
     occurrences = {}
@@ -50,12 +97,15 @@ def chat_messages(site, cid, messages):
                 # A newly exported copy can shift the occurrence number. An id
                 # match still requires the same role and text.
                 keys.insert(0, digest(site, cid, "id", msg["id"], content))
-            yield dict(msg, message_keys=keys, message_ids=[msg["id"]], dated=when is not None,
+            row = dict(msg, message_keys=keys, message_ids=[msg["id"]], dated=when is not None,
                        assistant_context=previous["text"] if previous and previous["role"] == "assistant" else "")
+            if with_context:
+                row["assistant_turn"] = previous if row["assistant_context"] else None
+            yield row
         previous = msg
 
 
-def file_messages(found):
+def file_messages(found, *, with_context=False):
     for (site, cid), copies in sorted(found.items()):
         # Prefer the same copy as the chat importer, then include turns unique
         # to the other copies. Keep alternate ids for future source filtering.
@@ -65,7 +115,7 @@ def file_messages(found):
         by_occurrence = {}
         for copy in [primary, *(copy for copy in copies if copy is not primary)]:
             occurrences = {}
-            for msg in chat_messages(site, cid, copy["messages"]):
+            for msg in chat_messages(site, cid, copy["messages"], with_context=with_context):
                 match = next((by_key[k] for k in msg["message_keys"] if k in by_key), None)
                 if match is None:
                     # Captures can be missing timestamps. Use the importer's
@@ -85,6 +135,10 @@ def file_messages(found):
                         match["dated"] = True
                     if not match["assistant_context"]:
                         match["assistant_context"] = msg["assistant_context"]
+                        if with_context:
+                            match["assistant_turn"] = msg["assistant_turn"]
+                if with_context:
+                    match.setdefault("origins", []).append((copy, msg))
                 by_key.update((k, match) for k in match["message_keys"])
                 occurrences.setdefault(msg["ck"], []).append(match)
             for key, rows in occurrences.items():
@@ -216,7 +270,6 @@ def extract(doc, batch, model_cmd, timeout):
     stdout = wm.call_model(model_cmd, INSTRUCTIONS + "\n\n" + json.dumps(records, ensure_ascii=False), timeout)
     raw, _ = wm.unwrap(stdout)
     by_id = {str(i): msg for i, msg in enumerate(batch)}
-    facts = []
     # Parse the model's JSON without altering the quoted source text inside it.
     answer = raw.strip()
     if answer.startswith("```") and answer.endswith("```"):
@@ -224,7 +277,12 @@ def extract(doc, batch, model_cmd, timeout):
     result = json.loads(answer)
     if not isinstance(result, dict) or not isinstance(result.get("facts"), list):
         raise ValueError('the answer has no "facts" list')
-    for item in result["facts"]:
+    return facts_from(by_id, result["facts"])
+
+
+def facts_from(by_id, items):
+    facts = []
+    for item in items:
         if not isinstance(item, dict):
             continue
         msg = by_id.get(str(item.get("message_id")))
@@ -277,16 +335,17 @@ def save_batch(doc, batch, facts):
         for key in fact["message_keys"]:
             by_message.setdefault(key, []).append(fact)
         added += 1
-    doc["processed"] = list(dict.fromkeys(doc["processed"] + [key for msg in batch for key in msg["message_keys"]]))
+    mark_processed(doc, batch)
     return added
 
 
-def run(out, *, root, export, source, authors, model_cmd, timeout, settle_minutes, timezone):
+def run(out, *, root, export, source, authors, model_cmd, timeout, settle_minutes, timezone, first_person=None):
     path = Path(out) / "you-status.json"
     with rr.Lock(str(Path(out) / ".you-nightly.lock")):
         previous = rr.read_json(path, {})
         status = {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "inputs": [],
-                  "messages": 0, "facts": 0, "batches": 0, "undated": 0, "waiting": 0, "ok": False}
+                  "messages": 0, "facts": 0, "batches": 0, "undated": 0, "waiting": 0,
+                  "skipped_no_first_person": 0, "ok": False}
         try:
             messages = list(inputs(root, export, source, authors, status["inputs"]))
             record_inputs(status, previous)
@@ -297,6 +356,10 @@ def run(out, *, root, export, source, authors, model_cmd, timeout, settle_minute
                        and not processed.issuperset(msg["message_keys"])]
             if aliases:
                 processed = notebook.update(out, lambda latest: save_aliases(latest, aliases))
+            messages, dropped = filter_owner(messages, processed, first_person_words(first_person))
+            if dropped:
+                processed = notebook.update(out, lambda latest: mark_processed(latest, dropped))
+                status["skipped_no_first_person"] = len(dropped)
             for batch in batches(messages, processed, status, settle_minutes, timezone):
                 doc = notebook.read(out)
                 facts = extract(doc, batch, model_cmd, timeout)

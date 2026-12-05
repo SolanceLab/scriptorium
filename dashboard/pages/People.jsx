@@ -749,6 +749,7 @@ const FIELD_LABELS = {
 
 function suggestionValue(s) {
   const v = s.value
+  if (s.kind === 'person') return `Mentioned in ${s.mentions} notes`
   if (s.kind === 'fact') return v && typeof v === 'object' ? String(v.fact || '') : String(v ?? '')
   if (s.field === 'birthday') return birthdayLabel(v)
   if (s.field === 'dates' && v && typeof v === 'object') return `${v.label} · ${v.date}`
@@ -773,7 +774,7 @@ function Suggestions({ items, onDecide, busyId }) {
         <span className="ml-auto text-[color:var(--page-faint)]">{open ? '▾' : '▸'}</span>
       </button>
       {open && <p className="text-sm text-[color:var(--page-dim)] font-[Söhne,sans-serif] -mt-2">
-        Found in notes and chats. Accept moves a field into the card, or a fact into the person's facts; nothing changes until you do.
+        Found in notes and chats. Accept moves a field into the card, or a fact into the person's facts; Add card makes a card for a new person. Nothing changes until you do.
       </p>}
       {open && byPerson.map(g => (
         <div key={g.id} className="space-y-2 pt-3 border-t border-[color:var(--rule-dim)]">
@@ -782,17 +783,23 @@ function Suggestions({ items, onDecide, busyId }) {
             <div key={s.id} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
               <div className="min-w-0 flex-1">
                 <div className="text-[15px] font-[Söhne,sans-serif] text-[color:var(--page)] break-words">
-                  <span className={labelClasses + ' mr-2'}>{s.kind === 'fact' ? 'Check by hand' : (FIELD_LABELS[s.field] || s.field)}</span>
+                  <span className={labelClasses + ' mr-2'}>{s.kind === 'person' ? 'New person' : s.kind === 'fact' ? 'Check by hand' : (FIELD_LABELS[s.field] || s.field)}</span>
                   {suggestionValue(s)}
                   {s.inferred && <span className="ml-2 text-xs text-[color:var(--page-faint)]">(inferred from the place)</span>}
                 </div>
                 {s.kind === 'fact' && s.value?.why && <p className="text-sm text-[color:var(--page-muted)] font-[Söhne,sans-serif] mt-0.5 break-words">{s.value.why}</p>}
+                {s.kind === 'person' && (s.value?.facts || []).slice(0, 3).map((f, i) => (
+                  <div key={i} className="mt-1.5">
+                    <p className="text-sm text-[color:var(--page)] font-[Söhne,sans-serif] break-words">{f.fact}</p>
+                    {f.quote && <p className="text-sm text-[color:var(--page-muted)] font-[Söhne,sans-serif] mt-0.5 break-words">“{f.quote}”</p>}
+                  </div>
+                ))}
                 {s.quote && <p className="text-sm text-[color:var(--page-muted)] font-[Söhne,sans-serif] mt-0.5 break-words">“{s.quote}”</p>}
               </div>
               <div className="flex gap-2 shrink-0">
                 <button onClick={() => onDecide(s, 'accept')} disabled={busyId === s.id}
                   className="min-h-[44px] px-4 text-sm border border-[color:var(--gold-soft)] text-[color:var(--gold-text)] rounded-md hover:bg-[color:var(--gold-glow)] disabled:opacity-50">
-                  {busyId === s.id ? '…' : 'Accept'}
+                  {busyId === s.id ? '…' : s.kind === 'person' ? 'Add card' : 'Accept'}
                 </button>
                 <button onClick={() => onDecide(s, 'dismiss')} disabled={busyId === s.id}
                   className="min-h-[44px] px-4 text-sm border border-[color:var(--rule-mid)] text-[color:var(--page-dim)] rounded-md hover:text-[color:var(--page)] disabled:opacity-50">

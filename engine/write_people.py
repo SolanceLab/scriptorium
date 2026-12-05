@@ -9,6 +9,11 @@ word in the lines it cites. An item that fails is reported, never kept.
 
     python3 write_people.py --export conversations.json --memories DIR --out DIR [--model claude-sonnet-5-5]
 
+With --propose no card is written: each recurring person who has no card is proposed in OUT/suggestions.json for the
+user to accept or dismiss (propose_people.py).
+
+    python3 write_people.py --propose --export conversations.json --memories DIR --cards CARDS --out FOUND
+
 A card is written in the same memory-file format (conversation_id = "person:<key>"), so the search adapter reads it
 like any memory file; its source lines come from many sessions (the adapter finds a line id across the export when it
 is unique there). Existing cards in --out are given to the model and updated, so the same pass serves one new session
@@ -83,7 +88,7 @@ def load_memories(mem_dir):
         for m in doc.get("memories") or []:
             if isinstance(m, dict) and m.get("summary") and m.get("source_line_ids"):
                 # each memory's own day (a long chat's later pieces carry later days), and its own conversation
-                out.append({"date": m.get("source_session_date") or doc.get("session_date") or "",
+                out.append({"date": m.get("source_session_date") or doc.get("session_date") or "", "file": name,
                             "cid": str(doc.get("conversation_id") or name),
                             "lines": [str(i) for i in m["source_line_ids"]], "summary": m["summary"],
                             "excerpt": m.get("excerpt", "")})
@@ -228,12 +233,24 @@ def check_item(item, by_id, when, by_mid):
             "salience": 0.5, "valence": 0.0, "emotions": [], "context_tags": ["person-card"]}, None
 
 
-def write_people(export_path, mem_dir, out_dir, model_cmd, timeout=900, retries=1, tz=None):
-    by_id, when = export_index(export_path, tz)
-    memories = load_memories(mem_dir)
-    cards = load_cards(out_dir)
+def added_by_user(path):
+    """True for a card the user added from a proposal: a later run never sets it aside."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get("added_by_user") is True
+
+
+def write_people(export_path, mem_dir, out_dir, model_cmd, timeout=900, retries=1, tz=None,
+                 min_sessions=None, min_memories=None, memories=None, index=None, extra=""):
+    """memories and index replace what is read from mem_dir and export_path; extra is added to the instructions."""
+    by_id, when = index if index is not None else export_index(export_path, tz)
+    memories = load_memories(mem_dir) if memories is None else memories
+    cards = load_cards(out_dir) if out_dir else []
     with open(PROMPT_FILE, encoding="utf-8") as f:
-        template = f.read()
+        template = f.read() + extra
     prompt = build_prompt(template, memories, cards)
     calls, items, last_err = [], None, None
     for _ in range(retries + 1):
@@ -246,21 +263,23 @@ def write_people(export_path, mem_dir, out_dir, model_cmd, timeout=900, retries=
             last_err = str(e)
     if items is None:
         return {"error": last_err, "calls": calls, "people": {}, "rejected": []}
-    people, rejected = {}, []
+    people, rejected, aka = {}, [], {}
     by_mid = {r["mid"]: r for r in memories}
     for it in items:
         mem, why = check_item(it, by_id, when, by_mid)
         if mem:
             people.setdefault(person_key(mem["person"]), []).append(mem)
+            if isinstance(it.get("aka"), list):      # kept beside the items, never written on a card
+                aka.setdefault(person_key(mem["person"]), []).extend(a.strip() for a in it["aka"] if isinstance(a, str))
         else:
             rejected.append({"reason": why, "item": it})
     dropped = {}
     for key in list(people):
         mids = {m for it in people[key] for m in it["memories_used"]}
         sessions = {s for it in people[key] for s in it["sessions"]}
-        if len(sessions) < MIN_SESSIONS or len(mids) < MIN_MEMORIES:
+        if len(sessions) < (min_sessions or MIN_SESSIONS) or len(mids) < (min_memories or MIN_MEMORIES):
             dropped[people.pop(key)[0]["person"]] = {"memories": len(mids), "sessions": len(sessions)}
-    return {"people": people, "rejected": rejected, "dropped": dropped, "calls": calls, "memories_read": len(memories),
+    return {"people": people, "aka": aka, "rejected": rejected, "dropped": dropped, "calls": calls, "memories_read": len(memories),
             "cards_updated": len(cards)}
 
 
@@ -268,13 +287,21 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--export", required=True, help="the user's Claude-format conversations.json")
     ap.add_argument("--memories", required=True, help="the folder of that user's per-session memory files")
-    ap.add_argument("--out", required=True, help="folder for one person-<key>.json card per person")
+    ap.add_argument("--out", required=True,
+                    help="folder for one person-<key>.json card per person; with --propose, the folder of suggestions.json")
+    ap.add_argument("--propose", action="store_true",
+                    help="write no card: propose recurring people who have none (needs --cards)")
+    ap.add_argument("--cards", default=None, help="with --propose: the folder of person cards you already have")
+    ap.add_argument("--owner", action="append", default=[], metavar="NAME",
+                    help="with --propose: you, never proposed (repeatable; also SCRIPTORIUM_OWNERS, comma-separated)")
     ap.add_argument("--model", default=wm.DEFAULT_MODEL, help="pin one (claude-sonnet-5-5) for a reported run")
     ap.add_argument("--model-cmd", default=None, help="a whole command of your own (overrides --model)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--timezone", default=os.environ.get("MEMORY_WRITER_TZ") or None,
                     help="the same IANA time zone the memories were written with, e.g. Asia/Jakarta")
     a = ap.parse_args(argv)
+    if a.propose and not a.cards:
+        ap.error("--propose needs --cards (the folder of person cards)")
     if a.timezone:
         from zoneinfo import ZoneInfo
         try:
@@ -282,6 +309,17 @@ def main(argv=None):
         except Exception:
             ap.error(f"unknown time zone {a.timezone!r} (use an IANA name such as Asia/Jakarta)")
     model_cmd = a.model_cmd or MODEL_CMD_TEMPLATE.format(model=wm.shlex.quote(a.model))
+    if a.propose:
+        import found_in_chats as fc
+        import propose_people
+        import review
+        try:
+            res = propose_people.propose(a.export, a.memories, a.cards, a.out, model_cmd, a.timeout, a.timezone,
+                                         fc.owners_from(a.owner, fc.owners_env()))
+        except (review.Busy, ValueError, OSError) as e:
+            res = {"error": str(e)}
+        print(json.dumps(res))
+        return 1 if res.get("error") else 0
     os.makedirs(a.out, exist_ok=True)
     t0 = time.time()
     res = write_people(a.export, a.memories, a.out, model_cmd, a.timeout, tz=a.timezone)
@@ -292,7 +330,9 @@ def main(argv=None):
         return 1
     for key, items in res["people"].items():
         name = items[0]["person"]
-        wm.write_atomic(os.path.join(a.out, f"person-{key}.json"), {
+        path = os.path.join(a.out, f"person-{key}.json")
+        kept = {"added_by_user": True} if added_by_user(path) else {}
+        wm.write_atomic(path, {**kept,
             "conversation_id": f"person:{key}", "title": f"{name} (person card)",
             "session_date": max((i["source_session_date"] or "" for i in items), default=None),
             "memories": items, "rejected": [r for r in res["rejected"]
@@ -305,7 +345,7 @@ def main(argv=None):
         for name in sorted(os.listdir(a.out)):
             p = os.path.join(a.out, name)
             if (name.startswith("person-") and name.endswith(".json") and not os.path.islink(p)
-                    and name[len("person-"):-len(".json")] not in res["people"]):
+                    and name[len("person-"):-len(".json")] not in res["people"] and not added_by_user(p)):
                 target, n = p + ".stale", 1
                 while os.path.exists(target):            # an earlier set-aside copy is never overwritten
                     n += 1
