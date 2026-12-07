@@ -2,7 +2,9 @@
 """The owner notebook. The CLI and dashboard use the same locked mutations."""
 
 import argparse
+import datetime as dt
 import json
+import os
 from pathlib import Path
 import sys
 import uuid
@@ -11,28 +13,41 @@ import roster as rr
 from write_notes import write_atomic
 
 
+# The id of the section older notebooks kept private facts in. `resort` empties it.
 PRIVATE = "private"
 DEFAULT_SECTIONS = (
     ("about", "About me"), ("work", "Work and projects"),
     ("interests", "Interests"), ("preferences", "Preferences"),
-    ("routines", "Routines"), (PRIVATE, "Private"),
+    ("routines", "Routines"),
 )
 
 
 def read(out):
     empty = {
-        "sections": [{"id": key, "name": name, "private": key == PRIVATE, "starting_page": ""}
+        "sections": [{"id": key, "name": name, "starting_page": ""}
                      for key, name in DEFAULT_SECTIONS],
-        "facts": [], "removed": [], "excluded_channels": [], "processed": [],
+        "facts": [], "removed": [], "allowed_channels": [], "processed": [],
     }
     doc = rr.read_json(Path(out) / "you.json", empty)
-    if not isinstance(doc, dict) or any(not isinstance(doc.get(k), list) for k in empty):
+    if not isinstance(doc, dict) or any(not isinstance(doc.get(k), list)
+                                        for k in ("sections", "facts", "removed", "processed")):
         raise rr.RosterError("invalid notebook")
+    if "allowed_channels" not in doc:
+        # Legacy notebooks that only stored excluded_channels fail closed.
+        doc["allowed_channels"] = []
+    elif not isinstance(doc["allowed_channels"], list):
+        raise rr.RosterError("invalid notebook")
+    for fact in doc["facts"]:
+        # Only an explicit false makes a fact public.
+        if fact.get("private") is not False:
+            fact["private"] = True
     return doc
 
 
 def view(doc):
-    return {key: doc[key] for key in ("sections", "facts", "excluded_channels")}
+    # Older notebooks still carry a privacy flag on sections; it means nothing now.
+    sections = [{k: v for k, v in section.items() if k != "private"} for section in doc["sections"]]
+    return {"sections": sections, "facts": doc["facts"], "allowed_channels": doc["allowed_channels"]}
 
 
 def update(out, change):
@@ -44,6 +59,11 @@ def update(out, change):
         result = change(doc)
         write_atomic(out / "you.json", doc)
     return result
+
+
+def checked(state, why):
+    """A fact's meaning check; a fact with no "check" has not been checked."""
+    return {"state": state, "why": why, "checked_on": dt.date.today().isoformat()}
 
 
 def find(entries, key, kind):
@@ -73,32 +93,42 @@ def apply(doc, patch):
     key = patch.get("id")
     if op == "add_section":
         name = unique_name(doc["sections"], patch.get("name"))
-        doc["sections"].append({"id": uuid.uuid4().hex, "name": name, "private": True, "starting_page": ""})
+        doc["sections"].append({"id": uuid.uuid4().hex, "name": name, "starting_page": ""})
     elif op == "update_section":
         section = find(doc["sections"], key, "section")
+        if "private" in patch:
+            raise rr.RosterError("privacy is set on each fact")
         if "name" in patch:
             section["name"] = unique_name(doc["sections"], patch["name"], key)
-        if "private" in patch:
-            if type(patch["private"]) is not bool or (key == PRIVATE and not patch["private"]):
-                raise rr.RosterError("the fallback section must stay private")
-            section["private"] = patch["private"]
     elif op == "save_starting_page":
         section = find(doc["sections"], key, "section")
         if not isinstance(patch.get("text"), str):
             raise rr.RosterError("starting page text must be a string")
         section["starting_page"] = patch["text"]
-    elif op == "set_excluded_channels":
+    elif op == "set_allowed_channels":
         channels = patch.get("channels")
         if not isinstance(channels, list):
             raise rr.RosterError("expected a list of channel names")
-        doc["excluded_channels"] = list(dict.fromkeys(nonempty(c, "channel name") for c in channels))
-    elif op in ("edit_fact", "move_fact", "remove_fact"):
+        doc["allowed_channels"] = list(dict.fromkeys(nonempty(c, "channel name") for c in channels))
+        doc.pop("excluded_channels", None)
+    elif op in ("edit_fact", "move_fact", "remove_fact", "keep_fact", "set_private"):
         fact = find(doc["facts"], key, "fact")
         if op == "remove_fact":
             doc["facts"].remove(fact)
-            doc["removed"].append({k: fact[k] for k in ("id", "section", "source", "quote", "message_keys")})
+            doc["removed"].append({
+                **{k: fact[k] for k in ("id", "section", "source", "quote", "message_keys")},
+                "private": fact.get("private") is not False,
+            })
         elif op == "edit_fact":
-            fact.update(fact=nonempty(patch.get("text"), "fact text"), status="edited")
+            # The owner's own words need no checking against the quote.
+            fact.update(fact=nonempty(patch.get("text"), "fact text"), status="edited",
+                        check=checked("ok", "edited by you"))
+        elif op == "keep_fact":
+            fact["check"] = checked("ok", "kept by you")
+        elif op == "set_private":
+            if type(patch.get("private")) is not bool:
+                raise rr.RosterError("private must be true or false")
+            fact["private"] = patch["private"]
         else:
             section = find(doc["sections"], patch.get("section"), "section")
             fact.update(section=section["id"], status="edited")
@@ -119,8 +149,21 @@ def main(argv=None):
     commands.add_parser("change", help="apply a notebook change from JSON on stdin")
     starting = commands.add_parser("save-starting-page", help="replace one named section's starting page from stdin")
     starting.add_argument("section", help="section id (see show)")
+    resort_command = commands.add_parser(
+        "resort", help='move the facts in an older notebook\'s "Private" section into the other sections')
+    resort_command.add_argument("--model-cmd", default=os.environ.get("MEMORY_WRITER_CMD"))
+    resort_command.add_argument("--api", action="store_true", help="bill the Anthropic API key")
+    resort_command.add_argument("--model")
+    resort_command.add_argument("--max-usd", type=float,
+                                help="stop before the next estimated call would exceed this amount")
+    resort_command.add_argument("--dry-run", action="store_true",
+                                help="count facts and estimate the cost without calling a model")
     args = parser.parse_args(argv)
     try:
+        if args.command == "resort":
+            # Imported here: resort.py imports this module.
+            import resort
+            return resort.command(args, parser)
         if args.command == "show":
             doc = view(read(args.out))
         elif args.command == "change":

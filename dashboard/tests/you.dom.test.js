@@ -9,7 +9,7 @@ it('shows a sourced automatic fact and saves a named starting page section', asy
   const section = { id: 'about', name: 'About me', private: false, starting_page: '' }
   const notebook = {
     sections: [section],
-    excluded_channels: [],
+    allowed_channels: [],
     facts: [{
       id: 'f1', section: 'about', fact: 'Keeps bees.', quote: 'I keep bees.',
       said_on: '2026-10-01', status: 'automatic',

@@ -24,8 +24,8 @@ assistant_context is the preceding assistant turn. Use it only to understand a r
 and only write down a claim the owner clearly affirms. Never cite the assistant.
 Return a JSON object with a facts list. Each fact has message_id (the given id),
 fact (a short statement about the owner), quote (an exact, contiguous excerpt from
-owner_text, as specific as possible), and section (an id from sections). Choose the
-private fallback when unsure. Return {"facts": []} when there are no facts."""
+owner_text, as specific as possible), and section (an id from sections; choose the
+closest section). Return {"facts": []} when there are no facts."""
 BATCH_CHARS = 40000
 BATCH_SIZE = 60
 
@@ -260,10 +260,14 @@ def batches(messages, processed, status, settle_minutes, timezone):
         yield batch
 
 
+def reader_sections(doc):
+    """The sections a new fact can go to. An older notebook's "private" section takes none."""
+    return [{k: s[k] for k in ("id", "name")} for s in doc["sections"] if s["id"] != notebook.PRIVATE]
+
+
 def extract(doc, batch, model_cmd, timeout):
     records = {
-        "sections": [{k: s[k] for k in ("id", "name", "private")} for s in doc["sections"]],
-        "fallback": notebook.PRIVATE,
+        "sections": reader_sections(doc),
         "messages": [{"id": str(i), "owner_text": msg["text"], "assistant_context": msg["assistant_context"]}
                      for i, msg in enumerate(batch)],
     }
@@ -294,7 +298,7 @@ def facts_from(by_id, items):
         source["message_id"] = msg["id"]
         facts.append({"id": digest(msg["message_keys"][0], importer._norm(quote)),
                       "fact": fact.strip(), "quote": quote, "said_on": msg["said_on"], "recorded_on": msg["recorded_on"],
-                      "section": item.get("section"), "status": "automatic",
+                      "section": item.get("section"), "status": "automatic", "private": True,
                       "source": source, "message_keys": msg["message_keys"]})
     return facts
 
@@ -313,7 +317,7 @@ def _covered(phrase, page):
 
 def save_batch(doc, batch, facts):
     by_message = {}
-    sections = {s["id"] for s in doc["sections"]}
+    sections = [s["id"] for s in reader_sections(doc)]
     manual = [importer._norm(s["starting_page"]).casefold() for s in doc["sections"] if s["starting_page"]]
     edits = {importer._norm(f["fact"]).casefold() for f in doc["facts"] if f["status"] == "edited"}
     for entry in doc["facts"] + doc["removed"]:
@@ -330,7 +334,7 @@ def save_batch(doc, batch, facts):
                for entry in matches):
             continue
         if not isinstance(fact["section"], str) or fact["section"] not in sections:
-            fact["section"] = notebook.PRIVATE
+            fact["section"] = sections[0]
         doc["facts"].append(fact)
         for key in fact["message_keys"]:
             by_message.setdefault(key, []).append(fact)

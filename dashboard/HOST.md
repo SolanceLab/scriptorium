@@ -2,10 +2,15 @@
 
 The companion You page has its own manifest at `dashboard/you-manifest.js` and
 the route `you`. Its adapter implements `readNotebook()` and
-`changeNotebook(patch)`, both returning `{ sections, facts, excluded_channels }`.
+`changeNotebook(patch)`, both returning `{ sections, facts, allowed_channels }`.
 The example host registers both modules. Its You adapter calls `GET /api/you`
 and `PATCH /api/you`, which use the same notebook store as the command line.
-The stored section flags and channel list are available for a host's recall filter.
+Each fact carries `private` (true or false; a fact without it is private), and
+`{ op: 'set_private', id, private }` changes it. A host's recall filter reads the
+flag on the fact, not its section: sections only sort, and have no privacy of
+their own. Starting pages carry no flag. The allowed-rooms list
+(`allowed_channels`, empty by default so no room sees private facts until
+listed) is available to the same filter.
 
 The People page is a dashboard module of the Scriptorium room. The host supplies login, look and the connection.
 

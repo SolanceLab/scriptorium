@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.1 — 5 December 2026
+
+- **More room for long chats.** The output limit for API calls is now 32000 tokens. At 16000, 46 of 612 long chats stopped before finishing and saved nothing.
+- **Meaning check for You.** A fact's short wording can say something your own words did not. `python3 engine/check_meaning.py --out <results>` asks a model to compare each unchecked fact with its quote. It uses Claude Code by default, `--model-cmd` for your own command, or `--api` for the Anthropic API. `--dry-run` shows the number of facts, batches and the estimated cost without calling a model. `--max-usd` stops before a call whose estimate would exceed it.
+- **To check** on the You page lists the doubtful facts with your words and the reason. Keep, edit or remove each one. Facts you edited are not checked, and neither are facts you moved.
+- **Private is a switch on each fact**, on by default. Facts already in the notebook count as private until you switch them to Public. Private facts are shown only to rooms listed under **Allowed rooms** (`allowed_channels`, empty by default). Categories only sort; sections no longer have a private setting.
+- **A menu on the You page:** filter by category, To check, Private or Public, and order newest or oldest first. All facts are in one list.
+- **Source link.** For Claude and ChatGPT chats, a fact's chat title opens that chat.
+- **Resort an older notebook.** `python3 engine/user_info.py --out <results> resort` asks a model to move the facts in the old "Private" section into the other sections. They stay private, and facts you edited or moved stay where they are. The section is removed once it has no facts and no starting page. It takes the same `--model-cmd`, `--api`, `--model`, `--max-usd` and `--dry-run` choices as the meaning check.
+
 ## 2.2.0 — 5 December 2026
 
 **Read each chat once.** One model call per chat writes its chat note, the owner's You facts and People facts together, after code drops messages that cannot hold a fact, and the Message Batches API halves the price for a whole archive. New people who recur in your notes are proposed on the People page.

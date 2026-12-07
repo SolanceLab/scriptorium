@@ -23,7 +23,7 @@ Made by House of Solance · free for noncommercial use · credit required
 
 Scriptorium keeps your AI's journal and writes chat notes, and [Antechamber](https://github.com/SolanceLab/antechamber) finds notes and chat lines without writing anything.
 
-> 🆕 **New in 2.2.0:** each chat is read once for notes, You and People together, at half price for a whole archive, and new people are proposed on the People page.
+> 🆕 **New in 2.2.1:** long chats get more room for their answer, and You facts can be checked against your own words, with the doubtful ones listed under To check. Private is now a switch on each fact, on by default; categories only sort. The You page has a menu to filter and order facts, each Claude or ChatGPT fact links to its chat, and `python3 engine/user_info.py --out <results> resort` moves an older notebook's "Private" section into the other categories.
 
 <table>
 <tr>

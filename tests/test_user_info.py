@@ -76,8 +76,8 @@ class Notebook(unittest.TestCase):
         self.assertIn("no person cards", self.run_nightly("--export", str(self.export), "--cards", str(cards)))
         self.assertEqual(len(self.calls[0]), 1)
         fact, = self.facts()
-        self.assertEqual((fact["fact"], fact["said_on"], fact["status"], fact["section"]),
-                         ("I keep bees.", "2026-10-01", "automatic", "private"))
+        self.assertEqual((fact["fact"], fact["said_on"], fact["status"], fact["section"], fact["private"]),
+                         ("I keep bees.", "2026-10-01", "automatic", "about", True))
         self.assertEqual((fact["source"]["site"], fact["source"]["conversation_id"],
                           set(fact["source"]["message_ids"])), ("claude", "chat", {"browser-id", "u0"}))
         self.run_nightly()
@@ -185,13 +185,15 @@ class Notebook(unittest.TestCase):
 
     def test_starting_page_command_and_section_settings(self):
         cmd = [sys.executable, str(REPO / "engine/user_info.py"), "--out", str(self.out),
-               "save-starting-page", "private"]
-        subprocess.run(cmd, input="Private opening notes.\n", text=True, check=True, capture_output=True)
+               "save-starting-page", "about"]
+        subprocess.run(cmd, input="Opening notes.\n", text=True, check=True, capture_output=True)
         doc = user_info.read(self.out)
-        private = next(s for s in doc["sections"] if s["id"] == "private")
-        self.assertEqual((private["starting_page"], private["private"]), ("Private opening notes.\n", True))
-        user_info.save(self.out, {"op": "set_excluded_channels", "channels": ["public", "public"]})
-        self.assertEqual(user_info.read(self.out)["excluded_channels"], ["public"])
+        self.assertEqual(doc["allowed_channels"], [])
+        about = next(s for s in doc["sections"] if s["id"] == "about")
+        self.assertEqual(about["starting_page"], "Opening notes.\n")
+        self.assertNotIn("private", about)
+        user_info.save(self.out, {"op": "set_allowed_channels", "channels": ["desktop", "desktop"]})
+        self.assertEqual(user_info.read(self.out)["allowed_channels"], ["desktop"])
 
     @unittest.skipUnless(shutil.which("node"), "Node is needed for the dashboard host")
     def test_starting_page_dashboard_adapter_and_api(self):

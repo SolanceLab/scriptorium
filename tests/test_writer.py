@@ -276,7 +276,7 @@ class ApiBilling(unittest.TestCase):
         body = json.loads(req.data)
         self.assertEqual(body["model"], self.MODEL)
         self.assertEqual(body["system"], self.SYSTEM)
-        self.assertEqual(body["max_tokens"], 16000)
+        self.assertEqual(body["max_tokens"], 32000)
         message, = body["messages"]
         self.assertEqual(message["role"], "user")
         self.assertIn(CONV["chat_messages"][0]["text"], message["content"])

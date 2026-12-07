@@ -424,11 +424,16 @@ def _http_error_detail(exc, key):
     return status
 
 
+# Room for the answer to the longest chats: on the 5 Dec 2026 archive read, 46 of 612
+# requests stopped at 16000 output tokens and saved nothing.
+MAX_OUTPUT_TOKENS = 32000
+
+
 def api_body(model, key, prompt, system):
     """The Messages request body, the same for a single call and a batch request."""
     if key in prompt or key in model or key in system:
         raise RuntimeError("Anthropic API request contains the API key outside its header")
-    body = {"model": model, "max_tokens": 16000, "system": system,
+    body = {"model": model, "max_tokens": MAX_OUTPUT_TOKENS, "system": system,
             "messages": [{"role": "user", "content": prompt}]}
     return body
 

@@ -166,9 +166,8 @@ def prompt_for(title, rows, note_ids, owner_by_id, context, by_card, cards, owne
         outputs.append("note")
     if owner_by_id:
         instructions.append(owner.INSTRUCTIONS)
-        sections = [{k: section[k] for k in ("id", "name", "private")} for section in doc["sections"]]
-        details.append("Owner sections, fallback and eligible ids with optional assistant context ids: " +
-                       json.dumps({"sections": sections, "fallback": notebook.PRIVATE,
+        details.append("Owner sections and eligible ids with optional assistant context ids: " +
+                       json.dumps({"sections": owner.reader_sections(doc),
                                    "owner_ids": {lid: context.get(lid) for lid in owner_by_id}},
                                   ensure_ascii=False))
         wanted.update(owner_by_id)
