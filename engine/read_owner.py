@@ -335,6 +335,7 @@ def save_batch(doc, batch, facts):
             continue
         if not isinstance(fact["section"], str) or fact["section"] not in sections:
             fact["section"] = sections[0]
+        fact["private"] = notebook.new_fact_private(doc)
         doc["facts"].append(fact)
         for key in fact["message_keys"]:
             by_message.setdefault(key, []).append(fact)

@@ -222,8 +222,8 @@ def add_card(cards_dir, out, sug):
     items = [{"topic": name, "person": name, "aspect": f.get("aspect") or "from chat notes", "summary": f["fact"],
               "excerpt": f.get("quote") or "", "source_line_ids": f.get("source_line_ids") or [],
               "source_session_date": f.get("said_on"), "salience": 0.5, "valence": 0.0, "emotions": [],
-              "context_tags": ["person-card"]} for f in facts]
+              "context_tags": ["person-card"], "private": True} for f in facts]
     os.makedirs(cards_dir, exist_ok=True)
     wm.write_atomic(path, {"conversation_id": "person:%s" % key, "title": "%s (person card)" % name,
                            "session_date": max((i["source_session_date"] or "" for i in items), default=None),
-                           "added_by_user": True, "memories": items, "rejected": []})
+                           "added_by_user": True, "all_private": True, "memories": items, "rejected": []})

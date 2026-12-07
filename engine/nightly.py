@@ -111,7 +111,9 @@ def load_person_cards(cards_dir, out=None, *, unreadable=None):
                     aka += [a for a in accepted["aka"] if a not in aka]
                 fields.update({k: v for k, v in accepted.items() if k != "aka"})
         card = {"id": key, "name": pname, "kind": str(doc.get("kind") or "person"), "aka": aka,
-                "links": doc.get("links") if isinstance(doc.get("links"), list) else []}
+                "links": doc.get("links") if isinstance(doc.get("links"), list) else [],
+                # The card's saved default: what a new fact on it starts as. Only an explicit false is shared.
+                "all_private": doc.get("all_private") is not False}
         for f in sf.FIELDS:
             if f == "aka":
                 continue

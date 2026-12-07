@@ -243,6 +243,29 @@ def added_by_user(path):
     return isinstance(doc, dict) and doc.get("added_by_user") is True
 
 
+def card_privacy(path):
+    """(the card's saved default, {(summary, excerpt): private} for its current items). No card: private, nothing."""
+    if os.path.islink(path):                    # real files only, as load_cards
+        return True, {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return True, {}
+    if not isinstance(doc, dict):
+        return True, {}
+    flags = {}
+    for m in doc.get("memories") or []:
+        if isinstance(m, dict):
+            flags[(m.get("summary"), m.get("excerpt"))] = m.get("private") is not False
+    return doc.get("all_private") is not False, flags
+
+
+def with_privacy(items, default, flags):
+    """An item already on the card keeps its flag; a new one starts as the card's saved default."""
+    return [dict(it, private=flags.get((it.get("summary"), it.get("excerpt")), default)) for it in items]
+
+
 def write_people(export_path, mem_dir, out_dir, model_cmd, timeout=900, retries=1, tz=None,
                  min_sessions=None, min_memories=None, memories=None, index=None, extra=""):
     """memories and index replace what is read from mem_dir and export_path; extra is added to the instructions."""
@@ -332,10 +355,11 @@ def main(argv=None):
         name = items[0]["person"]
         path = os.path.join(a.out, f"person-{key}.json")
         kept = {"added_by_user": True} if added_by_user(path) else {}
-        wm.write_atomic(path, {**kept,
+        default, flags = card_privacy(path)
+        wm.write_atomic(path, {**kept, "all_private": default,
             "conversation_id": f"person:{key}", "title": f"{name} (person card)",
             "session_date": max((i["source_session_date"] or "" for i in items), default=None),
-            "memories": items, "rejected": [r for r in res["rejected"]
+            "memories": with_privacy(items, default, flags), "rejected": [r for r in res["rejected"]
                                             if person_key((r.get("item") or {}).get("person", "")) == key],
             "calls": res["calls"], "writer": record})
     # A card from an earlier run that this run did not write (the person now falls below the line, or was renamed)

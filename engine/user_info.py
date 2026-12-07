@@ -41,13 +41,21 @@ def read(out):
         # Only an explicit false makes a fact public.
         if fact.get("private") is not False:
             fact["private"] = True
+    # What a new fact starts as; only an explicit false makes new facts start shared.
+    doc["all_private"] = doc.get("all_private") is not False
     return doc
+
+
+def new_fact_private(doc):
+    """The notebook's saved default, for a fact a writer is about to add."""
+    return doc.get("all_private") is not False
 
 
 def view(doc):
     # Older notebooks still carry a privacy flag on sections; it means nothing now.
     sections = [{k: v for k, v in section.items() if k != "private"} for section in doc["sections"]]
-    return {"sections": sections, "facts": doc["facts"], "allowed_channels": doc["allowed_channels"]}
+    return {"sections": sections, "facts": doc["facts"], "allowed_channels": doc["allowed_channels"],
+            "all_private": new_fact_private(doc)}
 
 
 def update(out, change):
@@ -111,6 +119,13 @@ def apply(doc, patch):
             raise rr.RosterError("expected a list of channel names")
         doc["allowed_channels"] = list(dict.fromkeys(nonempty(c, "channel name") for c in channels))
         doc.pop("excluded_channels", None)
+    elif op == "set_all_private":
+        # One switch for every fact: sets each current fact and what new facts start as, in one write.
+        if type(patch.get("private")) is not bool:
+            raise rr.RosterError("private must be true or false")
+        doc["all_private"] = patch["private"]
+        for fact in doc["facts"]:
+            fact["private"] = patch["private"]
     elif op in ("edit_fact", "move_fact", "remove_fact", "keep_fact", "set_private"):
         fact = find(doc["facts"], key, "fact")
         if op == "remove_fact":

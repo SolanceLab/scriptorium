@@ -9,7 +9,11 @@
     python3 review.py --out found held
     python3 review.py --out found keep-held ID
     python3 review.py --out found drop-held ID
-    (remove-fact and edit-fact take --expect FINGERPRINT before the action: refused if fact N is no longer that fact)
+    python3 review.py --out found set-fact-private KEY N on|off
+    python3 review.py --out found --cards people set-card-private KEY on|off
+    python3 review.py --out found --cards people add-fact KEY "text"
+    (remove-fact, edit-fact and set-fact-private take --expect FINGERPRINT before the action: refused if fact N is no
+    longer that fact; set-card-private and add-fact need --cards, the folder of person cards)
 
 `list` prints the pending suggestions, each with its number, the person, the value and the exact words it rests on.
 A proposed new person (`write_people.py --propose`) is listed too: `accept N` creates their card in --cards,
@@ -18,6 +22,12 @@ A proposed new person (`write_people.py --propose`) is listed too: `accept N` cr
 exist) and marks the suggestion accepted. `dismiss N` marks it dismissed (it is not suggested again). Facts need no
 review: they sit in facts/<key>.json; `remove-fact KEY N` deletes the Nth fact (counting from 1) of that person; `edit-fact KEY N TEXT` replaces
 its text and marks it edited (its quote and source stay).
+Every fact on a person carries `private` (true or false); a fact without it is private. `set-fact-private KEY N on|off`
+flips one fact. `set-card-private KEY on|off` is the card's one switch: it sets every fact of that person (in
+facts/<key>.json and on the card) and the card's saved default `all_private`, which every writer gives new facts. The
+card's identity (name, nicknames, pronouns, accounts and chat ids) has no flag and is never changed by it.
+`add-fact KEY TEXT` adds a fact typed by hand to that person (the card must exist); it starts as the card's saved
+default.
 `held` prints (as JSON) the facts the nightly run set aside as "check by hand" (rejected.jsonl) that you have not decided
 on. `keep-held ID` adds one to the person's facts, `drop-held ID` forgets it; either way it is remembered in
 OUT/held_decided.json and never listed again.
@@ -147,6 +157,97 @@ def edit_fact(out, key, n, text, expect=None):
     wm.write_atomic(path, facts)
 
 
+def card_path(cards_dir, key):
+    path = os.path.join(cards_dir, "person-%s.json" % key)
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise ValueError("no card file %s" % path)
+    return path
+
+
+def card_default(cards_dir, key):
+    """The card's saved default for new facts: True (private) unless the card says false. No card: private."""
+    if not cards_dir:
+        return True
+    path = os.path.join(cards_dir, "person-%s.json" % key)
+    if os.path.islink(path):
+        return True
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(doc, dict) and doc.get("all_private") is False)
+
+
+def _read_facts(out, key, missing_ok=False):
+    path = os.path.join(out, "facts", key + ".json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            facts = json.load(f)
+    except FileNotFoundError:
+        if missing_ok:
+            return path, []
+        raise ValueError("no facts file %s" % path)
+    if not isinstance(facts, list):
+        raise ValueError("%s is not a list" % path)
+    return path, facts
+
+
+def set_fact_private(out, key, n, private, expect=None):
+    key = safe_key(key)
+    path, facts = _read_facts(out, key)
+    if not 1 <= n <= len(facts) or not isinstance(facts[n - 1], dict):
+        raise ValueError("%s has %d facts; no fact %d" % (key, len(facts), n))
+    check_expect(facts, n, expect)
+    facts[n - 1]["private"] = bool(private)
+    wm.write_atomic(path, facts)
+
+
+def set_card_private(cards_dir, out, key, private):
+    """The card's one switch: every current fact and the saved default for new ones. Identity is left as it is."""
+    key = safe_key(key)
+    path = card_path(cards_dir, key)
+    with open(path, encoding="utf-8") as f:
+        card = json.load(f)
+    if not isinstance(card, dict):
+        raise ValueError("%s is not a card" % path)
+    fpath, facts = _read_facts(out, key, missing_ok=True)
+    before = [dict(f) if isinstance(f, dict) else f for f in facts]
+    for fact in facts:
+        if isinstance(fact, dict):
+            fact["private"] = bool(private)
+    for item in card.get("memories") or []:
+        if isinstance(item, dict):
+            item["private"] = bool(private)
+    card["all_private"] = bool(private)
+    # Facts first, card last; a failed card write puts the facts back, so the two never disagree.
+    had_facts = os.path.exists(fpath)
+    if had_facts:
+        wm.write_atomic(fpath, facts)
+    try:
+        wm.write_atomic(path, card)
+    except BaseException:
+        if had_facts:
+            wm.write_atomic(fpath, before)
+        raise
+
+
+def add_fact(cards_dir, out, key, text, today=None):
+    """A fact typed by hand. It starts as the card's saved default, like every other new fact."""
+    key = safe_key(key)
+    text = " ".join(str(text).split())
+    if not text:
+        raise ValueError("the fact text is empty")
+    card_path(cards_dir, key)
+    path, facts = _read_facts(out, key, missing_ok=True)
+    if any(isinstance(f, dict) and " ".join(str(f.get("fact") or "").split()).lower() == text.lower() for f in facts):
+        raise ValueError("%s already has that fact" % key)
+    facts.append({"fact": text, "quote": "", "source": "added by hand",
+                  "said_on": today or time.strftime("%Y-%m-%d"), "private": card_default(cards_dir, key)})
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    wm.write_atomic(path, facts)
+
+
 def held_id(item):
     """A short id for a set-aside fact: the same person, words and message always give the same id."""
     import hashlib
@@ -201,7 +302,7 @@ def held_list(out):
     return res
 
 
-def decide_held(out, hid, keep):
+def decide_held(out, hid, keep, cards_dir=None):
     held = _held_items(out)
     if hid not in held:
         raise ValueError("no set-aside fact %s" % hid)
@@ -211,6 +312,7 @@ def decide_held(out, hid, keep):
     r, item = held[hid]
     if keep:
         key = safe_key(str(item["person_id"]))
+        private = card_default(cards_dir, key)
         path = os.path.join(out, "facts", key + ".json")
         try:
             with open(path, encoding="utf-8") as f:
@@ -219,7 +321,8 @@ def decide_held(out, hid, keep):
             facts = []
         if not isinstance(facts, list):
             raise ValueError("%s is not a list" % path)
-        new = {"fact": " ".join(item["fact"].split()), "quote": item.get("quote") or "", "source": "chat"}
+        new = {"fact": " ".join(item["fact"].split()), "quote": item.get("quote") or "", "source": "chat",
+               "private": private}
         if item.get("message_id") not in (None, ""):
             new["message_ids"] = [item["message_id"]]
         # No said_on: the set-aside item does not carry the message date, and r["at"] is only when it was set aside.
@@ -282,10 +385,11 @@ class RunLock:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, help="the nightly run's folder")
-    ap.add_argument("--cards", default=None, help="the folder of person cards (needed for accept)")
-    ap.add_argument("--expect", default=None, help="for remove-fact and edit-fact: the fact's fingerprint; a different fact at that number is refused")
-    ap.add_argument("action", choices=["list", "accept", "dismiss", "remove-fact", "edit-fact", "held", "keep-held", "drop-held"])
-    ap.add_argument("rest", nargs="*", help="N for accept and dismiss; KEY N for remove-fact; KEY N TEXT for edit-fact")
+    ap.add_argument("--cards", default=None, help="the folder of person cards (needed for accept and set-card-private)")
+    ap.add_argument("--expect", default=None, help="for remove-fact, edit-fact and set-fact-private: the fact's fingerprint; a different fact at that number is refused")
+    ap.add_argument("action", choices=["list", "accept", "dismiss", "remove-fact", "edit-fact", "held", "keep-held", "drop-held",
+                                       "set-fact-private", "set-card-private", "add-fact"])
+    ap.add_argument("rest", nargs="*", help="N for accept and dismiss; KEY N for remove-fact; KEY N TEXT for edit-fact; KEY N on|off for set-fact-private; KEY on|off for set-card-private; KEY TEXT for add-fact")
     a = ap.parse_args(argv)
     a.number = a.key = a.text = None
     if a.rest[:1] == ["--"]:                    # older Pythons keep the "--" that guards a value starting with a dash
@@ -299,14 +403,21 @@ def main(argv=None):
             pass
         elif a.action in ("keep-held", "drop-held") and len(a.rest) == 1:
             a.key = a.rest[0]
+        elif a.action == "add-fact" and len(a.rest) == 2:
+            a.key, a.text = a.rest
         elif a.action == "edit-fact" and len(a.rest) == 3:
             a.key, a.number, a.text = a.rest[0], int(a.rest[1]), a.rest[2]
+        elif a.action == "set-fact-private" and len(a.rest) == 3 and a.rest[2] in ("on", "off"):
+            a.key, a.number, a.text = a.rest[0], int(a.rest[1]), a.rest[2]
+        elif a.action == "set-card-private" and len(a.rest) == 2 and a.rest[1] in ("on", "off"):
+            a.key, a.text = a.rest
         else:
             raise ValueError
     except ValueError:
-        ap.error("%s needs %s" % (a.action, "KEY N TEXT" if a.action == "edit-fact" else "KEY N" if a.action == "remove-fact" else "an id" if a.action.endswith("-held") else "a number" if a.action not in ("list", "held") else "nothing more"))
-    if a.action == "accept" and not a.cards:
-        ap.error("accept needs --cards (the folder of person cards)")
+        ap.error("%s needs %s" % (a.action, "KEY N TEXT" if a.action == "edit-fact" else "KEY TEXT" if a.action == "add-fact" else "KEY N on|off"
+                                  if a.action == "set-fact-private" else "KEY on|off" if a.action == "set-card-private" else "KEY N" if a.action == "remove-fact" else "an id" if a.action.endswith("-held") else "a number" if a.action not in ("list", "held") else "nothing more"))
+    if a.action in ("accept", "set-card-private", "add-fact") and not a.cards:
+        ap.error("%s needs --cards (the folder of person cards)" % a.action)
     try:
         if a.action in ("list", "held"):
             return act(a)
@@ -325,12 +436,24 @@ def act(a):
         print(json.dumps(held_list(a.out), ensure_ascii=False))
         return 0
     if a.action in ("keep-held", "drop-held"):
-        decide_held(a.out, a.key, a.action == "keep-held")
+        decide_held(a.out, a.key, a.action == "keep-held", a.cards)
         print("%s %s" % ("kept" if a.action == "keep-held" else "dropped", a.key))
         return 0
     if a.action == "edit-fact":
         edit_fact(a.out, a.key, a.number, a.text, a.expect)
         print("edited fact %d of %s" % (a.number, a.key))
+        return 0
+    if a.action == "add-fact":
+        add_fact(a.cards, a.out, a.key, a.text)
+        print("added a fact to %s" % a.key)
+        return 0
+    if a.action == "set-fact-private":
+        set_fact_private(a.out, a.key, a.number, a.text == "on", a.expect)
+        print("fact %d of %s is now %s" % (a.number, a.key, "private" if a.text == "on" else "shared"))
+        return 0
+    if a.action == "set-card-private":
+        set_card_private(a.cards, a.out, a.key, a.text == "on")
+        print("every fact of %s is now %s" % (a.key, "private" if a.text == "on" else "shared"))
         return 0
     if a.action == "remove-fact":
         remove_fact(a.out, a.key, a.number, a.expect)

@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { notesNewestFirst } from './peopleNotes'
 import { useHost } from '../host.js'
+import { allSwitchLine, isPrivate } from './privacy.js'
 
 // The adapter marks a "not signed in" failure with err.auth = true; the page stays quiet on it.
 const isAuth = (err) => !!(err && err.auth === true)
@@ -102,32 +103,58 @@ function ConnectionChip({ c }) {
   )
 }
 
-// "Found in chats": facts the nightly reader found in the owner's chats, straight onto the card with an edit button
-// (DECISIONS found-in-chats-shape). Loaded only when opened, so the page doesn't ask for every card at once.
-function FoundInChats({ personId, version = 0 }) {
+// The facts of one card, shared by "Found in chats" and the card's privacy switch (which counts them).
+function useFoundFacts(personId, version) {
   const { adapter } = useHost()
-  const [open, setOpen] = useState(false)
   const [facts, setFacts] = useState(null)
-  const [editing, setEditing] = useState(null)   // { id, text }
-  const [busy, setBusy] = useState(null)
   const [error, setError] = useState(null)
-
+  // Only the newest read lands: an older one still in flight after a write can't put back the old flags.
+  const seq = useRef(0)
   const load = async () => {
+    const mine = ++seq.current
     setError(null)
     try {
       const d = await adapter.listFacts(personId)
-      setFacts(d.facts || [])
+      if (mine === seq.current) setFacts(d.facts || [])
     } catch (err) {
-      if (!isAuth(err)) setError(err.message || 'Could not load')
+      if (mine === seq.current && !isAuth(err)) setError(err.message || 'Could not load')
     }
   }
-  // A fact accepted from Suggestions bumps `version`: an open panel reloads so the new fact shows.
+  // A fact accepted from Suggestions bumps `version`: loaded facts reload so the new fact shows.
   useEffect(() => { if (version > 0 && facts !== null) load() }, [version])
+  return { personId, facts, error, setError, load }
+}
+
+// "Found in chats": facts the nightly reader found in the owner's chats, straight onto the card with an edit button
+// (DECISIONS found-in-chats-shape). Loaded only when opened, so the page doesn't ask for every card at once.
+function FoundInChats({ found, canPrivate = false }) {
+  const { adapter } = useHost()
+  const { personId, facts, error, setError, load } = found
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState(null)   // { id, text }
+  const [busy, setBusy] = useState(null)
+  const [adding, setAdding] = useState('')
+  const canAdd = typeof adapter.addFact === 'function'
+  // A fact typed by hand; the host gives it the card's saved default.
+  const add = async () => {
+    const text = adding.trim()
+    if (!text) return
+    setBusy('add'); setError(null)
+    try {
+      await adapter.addFact(personId, text)
+      setAdding('')
+      await load()
+    } catch (err) {
+      if (!isAuth(err)) setError(err.message || 'Could not save')
+    } finally { setBusy(null) }
+  }
+
   const toggle = () => { const o = !open; setOpen(o); if (o && facts === null) load() }
   const save = async (id, body) => {
     setBusy(id); setError(null)
     try {
       if (body.remove) await adapter.removeFact(id)
+      else if (typeof body.private === 'boolean') await adapter.setFactPrivate(id, body.private)
       else await adapter.editFact(id, body.fact)
       setEditing(null)
       await load()
@@ -173,8 +200,25 @@ function FoundInChats({ personId, version = 0 }) {
                   <button onClick={() => save(f.id, { remove: true })} disabled={busy === f.id} className="min-h-[44px] px-2 text-xs uppercase tracking-[0.1em] text-[color:var(--page-faint)] hover:text-[color:var(--gold-text)] disabled:opacity-50">Remove</button>
                 </div>
               )}
+              {canPrivate && editing?.id !== f.id && (
+                <label className="flex min-h-[44px] shrink-0 items-center gap-2 text-sm">
+                  <input type="checkbox" role="switch" checked={isPrivate(f)} disabled={busy === f.id}
+                    aria-label={'Private: ' + f.fact}
+                    onChange={e => save(f.id, { private: e.target.checked })} />
+                  Private
+                </label>
+              )}
             </div>
           ))}
+          {canAdd && (
+            <div className="flex gap-2">
+              <input className="flex-1 min-w-0 text-base bg-[color:var(--ink)] border border-[color:var(--gold-soft)] rounded-md px-2 py-1.5 text-[color:var(--page)] font-[Söhne,sans-serif]"
+                aria-label="Add a fact" placeholder="Add a fact" value={adding}
+                onChange={e => setAdding(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add() }} />
+              <button onClick={add} disabled={busy === 'add' || !adding.trim()}
+                className="min-h-[44px] px-3 text-sm border border-[color:var(--gold-soft)] text-[color:var(--gold-text)] rounded-md disabled:opacity-50">Add</button>
+            </div>
+          )}
           {error && <p className="text-sm text-[color:var(--gold-text)]">{error}</p>}
         </div>
       )}
@@ -182,7 +226,69 @@ function FoundInChats({ personId, version = 0 }) {
   )
 }
 
-function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, deleting, canEdit = true }) {
+// The card's one switch: every fact private or shared, and what new facts start as. Its line counts the facts that
+// differ from the saved default: from the loaded facts, or the host's counts before they are loaded.
+function CardPrivacy({ person, found, onPrivacyChange }) {
+  const { adapter } = useHost()
+  const [allPrivate, setAllPrivate] = useState(person.all_private !== false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  useEffect(() => { setAllPrivate(person.all_private !== false) }, [person.all_private])
+  const flip = async (value) => {
+    setBusy(true); setError(null)
+    try {
+      await adapter.setPersonPrivate(person.id, value)
+      setAllPrivate(value)
+      if (onPrivacyChange) onPrivacyChange(person.id, value)
+      // Always read the facts again after the write, so a read that was already in flight can't leave old flags.
+      await found.load()
+    } catch (err) {
+      if (!isAuth(err)) setError(err.message || 'Could not save')
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-1 pt-2 border-t border-[color:var(--rule-dim)]">
+      <label className="flex min-h-[44px] items-center gap-2 text-sm">
+        <input type="checkbox" role="switch" checked={allPrivate} disabled={busy}
+          aria-label={'All facts about ' + person.name + ' private'}
+          onChange={e => flip(e.target.checked)} />
+        {allPrivate ? 'All private' : 'All shared'}
+      </label>
+      <p className="text-sm text-[color:var(--page-dim)] break-words">{allSwitchLine(found.facts, allPrivate, person)}</p>
+      {error && <p className="text-sm text-[color:var(--gold-text)]">{error}</p>}
+    </div>
+  )
+}
+
+// Who the card is about. These carry no flag: every room can read them, so it knows who is speaking.
+function IdentityFields({ person }) {
+  const aka = Array.isArray(person.aka) ? person.aka.filter(Boolean) : []
+  const ids = [
+    ...(Array.isArray(person.accounts) ? person.accounts.filter(a => a && a.handle).map(a => ({ id: a.handle, platform: a.platform })) : []),
+    ...(Array.isArray(person.discord_ids) ? person.discord_ids.map(d => ({ id: d, platform: 'discord' })) : []),
+  ]
+  const field = (label, value) => (
+    <span className="text-sm font-[Söhne,sans-serif] text-[color:var(--page)]"><span className={labelClasses + ' mr-1.5'}>{label}</span>{value}</span>
+  )
+  return (
+    <div className="space-y-1 pt-2 border-t border-[color:var(--rule-dim)]">
+      <div className="flex flex-wrap gap-x-5 gap-y-1">
+        {field('Name', person.name)}
+        {aka.length > 0 && field('Nickname', aka.join(', '))}
+        {person.pronouns && field('Pronouns', person.pronouns)}
+        {ids.length > 0 && field('Chat ids', ids.map((x, i) => (
+          <span key={i}>{i > 0 && ', '}<span className="font-[JetBrains_Mono,monospace]">{x.id}</span><span className="text-[color:var(--page-faint)]"> · {x.platform}</span></span>
+        )))}
+      </div>
+      <p className="text-sm text-[color:var(--page-dim)] break-words">always readable, so every room knows who is speaking</p>
+    </div>
+  )
+}
+
+function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, onPrivacyChange, deleting, canEdit = true }) {
+  const { adapter } = useHost()
+  const canPrivate = typeof adapter.setPersonPrivate === 'function' && typeof adapter.setFactPrivate === 'function'
+  const found = useFoundFacts(person.id, factsVersion)
   const [open, setOpen] = useState(false)
   // Two steps on purpose. There is no red in the house palette, so the guard
   // against a mis-tap is a second deliberate press, not a colour.
@@ -265,6 +371,9 @@ function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, 
           </>)}
         </div>
       </div>
+
+      {canPrivate && <CardPrivacy person={person} found={found} onPrivacyChange={onPrivacyChange} />}
+      {canPrivate && <IdentityFields person={person} />}
 
       {/* Care — warnings / handle with care, always first, never shortened */}
       {person.care && (
@@ -353,7 +462,7 @@ function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, 
         </div>
       )}
 
-      <FoundInChats personId={person.id} version={factsVersion} />
+      <FoundInChats found={found} canPrivate={canPrivate} />
 
       {/* Confirm strip — names the person and what goes with them */}
       {confirming && (
@@ -1000,6 +1109,11 @@ export default function People() {
           <p className="text-sm text-[color:var(--page-dim)] font-[Söhne,sans-serif] mt-1">
             {labels.subtitle}
           </p>
+          {typeof adapter.setPersonPrivate === 'function' && (
+            <p className="text-sm text-[color:var(--page-dim)] break-words mt-1">
+              One switch per card makes every fact on it private or shared, and sets what new facts start as. Each fact keeps its own switch.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {canEdit && (
@@ -1121,6 +1235,7 @@ export default function People() {
                 incoming={incomingCount[person.id] || 0}
                 onEdit={(p) => setEditingId(p.id)}
                 onDelete={removePerson}
+                onPrivacyChange={(id, value) => setPeople(ps => ps.map(p => p.id === id ? { ...p, all_private: value } : p))}
                 deleting={deletingId === person.id}
                 canEdit={canEdit}
               />

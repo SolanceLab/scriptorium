@@ -25,10 +25,16 @@ export const DEFAULT_CAPABILITIES = { editCards: true, links: true }
  * @property {(personId: string) => Promise<{facts: Object[]}>} listFacts
  * @property {(id: string, text: string) => Promise<any>} editFact
  * @property {(id: string) => Promise<any>} removeFact
+ * @property {(id: string, value: boolean) => Promise<any>} [setFactPrivate]  optional, with setPersonPrivate
+ * @property {(personId: string, value: boolean) => Promise<any>} [setPersonPrivate]  optional: the card's one switch
+ * @property {(personId: string, text: string) => Promise<any>} [addFact]  optional: a fact typed by hand
  */
 
 const METHODS = ['listPeople', 'createPerson', 'updatePerson', 'deletePerson', 'listLinks', 'addLink', 'removeLink',
   'listSuggestions', 'decideSuggestion', 'listFacts', 'editFact', 'removeFact']
+
+// Optional: the Private switches on a card. See HOST.md.
+export const PRIVACY_METHODS = ['setFactPrivate', 'setPersonPrivate']
 
 let current = null
 
@@ -39,6 +45,9 @@ export function setHost(host) {
   }
   const missing = METHODS.filter((m) => typeof host.adapter[m] !== 'function')
   if (missing.length) throw new Error('People adapter is missing: ' + missing.join(', '))
+  // The privacy pair is optional (a host without it shows no Private switches), but one without the other is a mistake.
+  const privacy = PRIVACY_METHODS.filter((m) => typeof host.adapter[m] === 'function')
+  if (privacy.length === 1) throw new Error('People adapter is missing: ' + PRIVACY_METHODS.find((m) => !privacy.includes(m)))
   // capabilities is optional; a host that omits it (or a key) gets everything on.
   current = { ...host, labels: { ...DEFAULT_LABELS, ...(host.labels || {}) }, capabilities: { ...DEFAULT_CAPABILITIES, ...(host.capabilities || {}) } }
   return current

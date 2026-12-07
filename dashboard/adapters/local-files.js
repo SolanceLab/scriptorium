@@ -45,6 +45,9 @@ export function createLocalFilesAdapter({ baseUrl = '/api', fetchImpl } = {}) {
       return d
     },
     editFact: (id, text) => { const [k, n] = splitId(id); return send('PATCH', '/facts/' + encodeURIComponent(k) + '/' + encodeURIComponent(n), { fact: text, ...rev(id) }) },
+    setFactPrivate: (id, value) => { const [k, n] = splitId(id); return send('PATCH', '/facts/' + encodeURIComponent(k) + '/' + encodeURIComponent(n), { private: value, ...rev(id) }) },
+    addFact: (personId, text) => send('POST', '/facts', { person: personId, fact: text }),
+    setPersonPrivate: (personId, value) => send('PATCH', '/people/' + encodeURIComponent(personId) + '/private', { private: value }),
     removeFact: (id) => { const [k, n] = splitId(id); return send('PATCH', '/facts/' + encodeURIComponent(k) + '/' + encodeURIComponent(n), { remove: true, ...rev(id) }) },
   }
 }

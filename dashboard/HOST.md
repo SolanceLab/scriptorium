@@ -2,11 +2,14 @@
 
 The companion You page has its own manifest at `dashboard/you-manifest.js` and
 the route `you`. Its adapter implements `readNotebook()` and
-`changeNotebook(patch)`, both returning `{ sections, facts, allowed_channels }`.
+`changeNotebook(patch)`, both returning `{ sections, facts, allowed_channels, all_private }`.
 The example host registers both modules. Its You adapter calls `GET /api/you`
 and `PATCH /api/you`, which use the same notebook store as the command line.
 Each fact carries `private` (true or false; a fact without it is private), and
-`{ op: 'set_private', id, private }` changes it. A host's recall filter reads the
+`{ op: 'set_private', id, private }` changes it. The notebook also returns
+`all_private`, the saved default every writer gives a new fact (true when
+missing); `{ op: 'set_all_private', private }` sets every fact and that default
+in one write. A host's recall filter reads the
 flag on the fact, not its section: sections only sort, and have no privacy of
 their own. Starting pages carry no flag. The allowed-rooms list
 (`allowed_channels`, empty by default so no room sees private facts until
@@ -27,7 +30,7 @@ Every method returns a Promise.
 
 | Method | Returns |
 |---|---|
-| `listPeople()` | `{ people: [...] }`, every person with their `links` included (the House sends `limit=500&include_links=1`) |
+| `listPeople()` | `{ people: [{ id, name, ..., links, all_private?, fact_count?, private_count? }] }`, every person with their `links` included (the House sends `limit=500&include_links=1`). `all_private` is the card's saved default for new facts (true when missing); `fact_count` and `private_count`, when sent, let the card switch show how many facts differ before the facts are opened |
 | `createPerson(payload)` | the created person. The same payload the form sends (name, kind, notes, circles, discord_ids, accounts, dates, ...). Undo of a delete sends the removed record plus `confirm_new: true` |
 | `updatePerson(id, patch)` | the updated person. The form sends circles, discord_ids, accounts and dates only when they changed |
 | `deletePerson(id)` | `{ person }`, the row that was deleted (the page keeps it for Undo) |
@@ -36,9 +39,20 @@ Every method returns a Promise.
 | `removeLink(linkId)` | anything |
 | `listSuggestions()` | `{ suggestions: [...] }`, pending ones only. If this fails the roster still shows |
 | `decideSuggestion(id, 'accept' \| 'dismiss')` | anything. After `accept` the page calls `listPeople()` again |
-| `listFacts(personId)` | `{ facts: [{ id, fact, said_on, source?, quote?, status? }] }` |
+| `listFacts(personId)` | `{ facts: [{ id, fact, said_on, source?, quote?, status?, private }] }`. A fact without `private` is private |
 | `editFact(id, text)` | anything. Saves the edited text |
 | `removeFact(id)` | anything |
+| `setFactPrivate(id, value)` *(optional)* | anything. Sets one fact's `private` flag (`true` or `false`) |
+| `setPersonPrivate(personId, value)` *(optional)* | anything. The card's one switch: sets every fact of that person to `value` and saves `value` as the card's default for new facts, in one change |
+| `addFact(personId, text)` *(optional)* | anything. Adds a fact typed by hand; it starts as the card's saved default. A host without it shows no Add box |
+
+### Private facts on a card
+
+Each fact from `listFacts` carries `private` (true or false); a fact without it is private. Each person from
+`listPeople` carries `all_private`, the card's saved default for new facts (true when missing). Every writer that adds
+a fact to a person gives it the card's saved default. A card's identity (name, nicknames, pronouns, accounts and chat
+ids) has no flag and is always readable. The two privacy methods come as a pair: a host that has neither shows no
+Private switches; `setHost` refuses a host with only one.
 
 ### Errors
 

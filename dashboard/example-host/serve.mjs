@@ -69,8 +69,16 @@ export async function loadPeople(cardsDir, outDir) {
     const notes = typeof doc.notes === 'string' ? doc.notes
       : typeof doc.standing === 'string' ? doc.standing
       : mems.map((m) => m.summary).filter(Boolean).join('\n\n')
-    const person = { id: key, name: String(pname), kind: String(doc.kind || 'human'), aka, notes, circles: [], links: [] }
+    // all_private: the card's saved default for new facts; only an explicit false is shared.
+    const person = { id: key, name: String(pname), kind: String(doc.kind || 'human'), aka, notes, circles: [], links: [], all_private: doc.all_private !== false }
     if (typeof doc.standing === 'string') person.standing = doc.standing
+    // How many facts the card has and how many are private, so the card switch's line shows before facts are opened.
+    if (outDir) {
+      const facts = await readJson(join(outDir, 'facts', key + '.json'), [])
+      const list = Array.isArray(facts) ? facts.filter(isObj) : []
+      person.fact_count = list.length
+      person.private_count = list.filter((f) => f.private !== false).length
+    }
     for (const f of FIELDS) {
       const v = f in acc ? acc[f] : f in own ? own[f] : doc[f]
       if (v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)) person[f] = v
@@ -111,7 +119,8 @@ export function factRev(f) {
 export async function loadFacts(outDir, key) {
   const facts = await readJson(join(outDir, 'facts', key + '.json'), [])
   if (!Array.isArray(facts)) return []
-  return facts.map((f, i) => (isObj(f) ? { ...f, id: key + ':' + (i + 1), rev: factRev(f) } : null)).filter(Boolean)
+  // A fact with no flag is private.
+  return facts.map((f, i) => (isObj(f) ? { ...f, private: f.private !== false, id: key + ':' + (i + 1), rev: factRev(f) } : null)).filter(Boolean)
 }
 
 /** Runs review.py with python3 and no shell. Resolves { code, stdout, stderr }. */
@@ -175,10 +184,28 @@ export function createLocalHost({ cards, out, engine = findEngine(), root = reso
       const r = await review(hit[2] === 'accept' ? 'keep-held' : 'drop-held', hit[1])
       return r.code === 0 ? json(res, 200, { ok: true }) : failed(res, r)
     }
+    hit = path.match(/^\/api\/people\/([^/]+)\/private$/)
+    if (hit && m === 'PATCH') {
+      let key
+      try { key = decodeURIComponent(hit[1]) } catch { return json(res, 400, { error: 'bad key' }) }
+      if (!safeKey(key)) return json(res, 400, { error: 'unknown person' })
+      const b = await body(req)
+      if (typeof b.private !== 'boolean') return json(res, 400, { error: 'send { private: true } or { private: false }' })
+      const r = await review('set-card-private', '--', key, b.private ? 'on' : 'off')
+      return r.code === 0 ? json(res, 200, { ok: true }) : failed(res, r)
+    }
     if (path === '/api/facts' && m === 'GET') {
       const key = url.searchParams.get('person') || ''
       if (!safeKey(key)) return json(res, 400, { error: 'unknown person' })
       return json(res, 200, { facts: await loadFacts(out, key) })
+    }
+    if (path === '/api/facts' && m === 'POST') {
+      const b = await body(req)
+      const key = typeof b.person === 'string' ? b.person : ''
+      if (!safeKey(key)) return json(res, 400, { error: 'unknown person' })
+      if (typeof b.fact !== 'string' || !b.fact.trim()) return json(res, 400, { error: 'send { person, fact }' })
+      const r = await review('add-fact', '--', key, b.fact)
+      return r.code === 0 ? json(res, 200, { ok: true }) : failed(res, r)
     }
     hit = path.match(/^\/api\/facts\/([^/]+)\/(\d+)$/)
     if (hit && m === 'PATCH') {
@@ -190,8 +217,9 @@ export function createLocalHost({ cards, out, engine = findEngine(), root = reso
       if (b.rev !== undefined && !/^[0-9a-f]{12}$/.test(String(b.rev))) return json(res, 400, { error: 'bad rev' })
       const expect = b.rev === undefined ? [] : ['--expect', String(b.rev)]
       if (b.remove === true) r = await review(...expect, 'remove-fact', '--', key, hit[2])
+      else if (typeof b.private === 'boolean') r = await review(...expect, 'set-fact-private', '--', key, hit[2], b.private ? 'on' : 'off')
       else if (typeof b.fact === 'string' && b.fact.trim()) r = await review(...expect, 'edit-fact', '--', key, hit[2], b.fact)
-      else return json(res, 400, { error: 'send { fact } or { remove: true }' })
+      else return json(res, 400, { error: 'send { fact }, { private } or { remove: true }' })
       return r.code === 0 ? json(res, 200, { ok: true }) : failed(res, r)
     }
     return json(res, 404, { error: 'not found' })

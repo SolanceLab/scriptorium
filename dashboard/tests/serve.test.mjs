@@ -168,3 +168,39 @@ test('held facts: GET merges them as kind fact; POST accept and dismiss call kee
     assert.equal((await api('/api/suggestions/held-nothex/accept', { method: 'POST' })).status, 404)
   } finally { nextResult = saved }
 })
+
+test('private: unflagged facts and cards read as private; one fact and the card switch go through review.py', async () => {
+  const facts = await loadFacts(out, 'alma')
+  assert.deepEqual(facts.map((f) => f.private), [true, true])
+  const alma = (await loadPeople(cards, out))[0]
+  assert.equal(alma.all_private, true)
+  assert.equal(alma.fact_count, 2)
+  assert.equal(alma.private_count, 2)
+  assert.equal((await loadPeople(cards, out))[1].fact_count, 0)
+  calls.length = 0
+  assert.equal((await patch('/api/facts/alma/2', { private: false, rev: facts[1].rev })).status, 200)
+  assert.equal((await patch('/api/people/alma/private', { private: false })).status, 200)
+  assert.equal((await patch('/api/people/alma/private', { private: true })).status, 200)
+  assert.deepEqual(calls, [
+    ['/engine/review.py', '--out', out, '--cards', cards, '--expect', facts[1].rev, 'set-fact-private', '--', 'alma', '2', 'off'],
+    ['/engine/review.py', '--out', out, '--cards', cards, 'set-card-private', '--', 'alma', 'off'],
+    ['/engine/review.py', '--out', out, '--cards', cards, 'set-card-private', '--', 'alma', 'on'],
+  ])
+  calls.length = 0
+  assert.equal((await patch('/api/people/alma/private', { private: 'no' })).status, 400)
+  assert.equal((await patch('/api/people/..%2Fx/private', { private: false })).status, 400)
+  assert.equal((await patch('/api/facts/alma/2', { private: 'no' })).status, 400)
+  assert.equal(calls.length, 0)
+})
+
+test('add a fact by hand: POST /api/facts goes through review.py add-fact', async () => {
+  calls.length = 0
+  const post = (b) => api('/api/facts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+  assert.equal((await post({ person: 'alma', fact: 'Plays the cello.' })).status, 200)
+  assert.deepEqual(calls, [['/engine/review.py', '--out', out, '--cards', cards, 'add-fact', '--', 'alma', 'Plays the cello.']])
+  calls.length = 0
+  assert.equal((await post({ person: '../x', fact: 'x' })).status, 400)
+  assert.equal((await post({ person: 'alma', fact: '  ' })).status, 400)
+  assert.equal((await post({ person: 'alma' })).status, 400)
+  assert.equal(calls.length, 0)
+})

@@ -1,6 +1,7 @@
 // Scriptorium — Copyright (c) 2026 House of Solance. PolyForm Noncommercial 1.0.0. Required Notice: Copyright (c) 2026 House of Solance (https://github.com/SolanceLab)
 import { useState, useEffect } from 'react'
 import { useYouAdapter } from '../you-manifest.js'
+import { allSwitchLine } from './privacy.js'
 
 const meta = 'text-sm text-[color:var(--page-dim)] break-words'
 const button = 'min-h-[44px] px-3 text-sm text-[color:var(--gold-text)] hover:underline disabled:opacity-50'
@@ -119,7 +120,22 @@ function Section({ section, save, busy }) {
 
 const factDay = fact => fact.said_on || fact.recorded_on || ''
 
-function Facts({ facts, sections, save, busy }) {
+// One switch for every fact: sets each fact and what new facts start as. It shows the saved default; the line under it
+// counts the facts that differ from it.
+function AllSwitch({ facts, allPrivate, save, busy }) {
+  return (
+    <div className="space-y-1">
+      <label className="flex min-h-[44px] items-center gap-2 text-sm">
+        <input type="checkbox" role="switch" checked={allPrivate} disabled={busy} aria-label="All your facts private"
+          onChange={e => save({ op: 'set_all_private', private: e.target.checked })} />
+        {allPrivate ? 'All private' : 'All shared'}
+      </label>
+      <p className={meta}>{allSwitchLine(facts, allPrivate)}</p>
+    </div>
+  )
+}
+
+function Facts({ facts, sections, save, busy, allPrivate }) {
   const [category, setCategory] = useState('all')
   const [visibility, setVisibility] = useState('all')
   const [order, setOrder] = useState('newest')
@@ -134,6 +150,7 @@ function Facts({ facts, sections, save, busy }) {
   return (
     <section className={panel} aria-labelledby="facts">
       <h2 id="facts" className="text-xl font-medium">Facts</h2>
+      <AllSwitch facts={facts} allPrivate={allPrivate} save={save} busy={busy} />
       <div className="flex flex-wrap gap-3">
         <label className="flex flex-wrap items-center gap-2 text-sm">
           Category
@@ -235,7 +252,7 @@ export default function You() {
             ))}</ul>
           </section>
         )}
-        <Facts facts={doc.facts} sections={doc.sections} save={save} busy={busy} />
+        <Facts facts={doc.facts} sections={doc.sections} save={save} busy={busy} allPrivate={doc.all_private !== false} />
         {doc.sections.map(section => (
           <Section key={section.id} section={section} save={save} busy={busy} />
         ))}

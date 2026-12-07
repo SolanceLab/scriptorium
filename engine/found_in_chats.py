@@ -482,6 +482,9 @@ def take(res, seen, cards, i, by_id, items, owners):
         if key in seen:
             continue
         seen.add(key)
+        if kind == "fact":
+            # A new fact starts as the card's saved default; a card that says nothing starts it private.
+            entry["private"] = card.get("all_private") is not False
         res["facts" if kind == "fact" else "field_suggestions"].append(dict(who, **entry))
 
 
