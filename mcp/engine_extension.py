@@ -14,8 +14,11 @@ Named in the engine's settings file:
 Every call needs a room key from the engine (Authorization: Bearer <room key>, the badge in X-Antechamber-Badge),
 checked by the engine's rooms module the same way as the engine's own /mcp. No key, an unknown or cancelled key, or a
 badge from another room is refused. The writing agent is the key's badge (rooms.writer: the agent the owner bound to
-that badge, never a name in the request); an `agent` or `writer` in the arguments is dropped. Journals are keyed on
-it, so one agent's badges in several rooms share its journals. Notes write_notes makes carry it as their owner. A
+that badge, never a name in the request); an `agent` or `writer` in the arguments is dropped. The agent is its
+engine-issued id; its display name is only a label. Journals are keyed on the id, so one agent's badges in several
+rooms share its journals and another agent with the same name never sees them (journal_owner). A journal from before
+ids existed, kept under a display name, goes to an id only when the owner binds it (bind-legacy-journal). Notes write_notes makes carry
+the id as their owner. Scriptorium's own agents list (SCRIPTORIUM_AGENTS, the standalone server's) is not used here. A
 call that writes needs a badge. The writers over exports and folders (write_notes,
 write_memories, write_people) run only for a room with private access (the owner's rooms); any other room gets the same error as for a
 tool that does not exist, with or without a badge. Journal tools stay open to any room with a badge, written as the badge's agent.
@@ -25,11 +28,19 @@ private access gets identity fields (name, nicknames, pronouns, accounts, chat i
 out with nothing in their place; that output is built from named fields only (SECTION_KEYS and the *_KEYS lists).
 This route is local only: the engine's remote door admits POST /mcp alone.
 Standard library only."""
+import contextlib
 import importlib
 import importlib.util
 import json
 import os
 import sys
+import tempfile
+import threading
+try:
+    import fcntl
+except ImportError:  # Windows: no fcntl, lock one byte with msvcrt instead
+    fcntl = None
+    import msvcrt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -145,11 +156,165 @@ def room_for(headers):
 
 
 def badge_agent(caller):
-    """The agent the caller's badge names, or None when the key has no badge."""
+    """The agent the caller's badge names, as rooms.writer gives it: {"id": the engine-issued agent id (the
+    identity), "name": its display name (a label only)}. None when the key has no badge."""
     try:
-        return _rooms.writer(caller)
+        agent = _rooms.writer(caller)
     except PermissionError:
         return None
+    if not isinstance(agent, dict) or not isinstance(agent.get("id"), str) or not agent["id"]:
+        return None
+    return agent
+
+
+# ---- which journal folder an agent id writes to
+AGENT_JOURNALS = ".agents.json"     # inside <root>/pen: a dot name is never an agent's folder
+AGENT_JOURNALS_LOCK = ".agents.lock"
+_journal_lock = threading.Lock()
+
+
+def _journals_map_path():
+    return os.path.join(server.Config.root, "pen", AGENT_JOURNALS)
+
+
+@contextlib.contextmanager
+def _journals_locked():
+    """Held for the whole read, check and write of the agent journals record, across threads and across processes
+    (the engine and the bind-legacy-journal command run separately)."""
+    with _journal_lock:
+        folder = os.path.join(server.Config.root, "pen")
+        os.makedirs(folder, exist_ok=True)
+        lock = os.path.join(folder, AGENT_JOURNALS_LOCK)
+        if os.path.islink(lock):
+            raise ValueError("invalid agent journals lock")
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            else:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                if fcntl:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                else:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.close(fd)
+
+
+def _has_entries(folder):
+    """Whether an agent's own journal folder holds anything it wrote (dot files are the store's locks and temps)."""
+    if os.path.islink(folder):
+        return True
+    if not os.path.isdir(folder):
+        return False
+    for _, dirs, files in os.walk(folder):
+        if any(not f.startswith(".") for f in files):
+            return True
+    return False
+
+
+def _read_journals_map(path):
+    try:
+        if os.path.islink(path):
+            raise ValueError("invalid agent journals record")
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(doc, dict) or not isinstance(doc.get("agents"), dict) \
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in doc["agents"].items()):
+        raise ValueError("invalid agent journals record")
+    return dict(doc["agents"])
+
+
+def _write_journals_map(path, agents):
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".agents-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"agents": agents}, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def journal_owner(agent, locked=False):
+    """The journal folder (<root>/pen/<folder>) of an agent from rooms.writer. Recorded per agent id on its first
+    use in <root>/pen/.agents.json. An agent's display name never decides it: a journal written before agent ids
+    existed goes to an id only when the owner binds it (bind_legacy_journal, allowed until the id writes its first
+    entry, then never changed); every other agent gets its own folder, named by its id."""
+    from engine.pen import validate_writer
+    agent_id = agent["id"]
+    validate_writer(agent_id)
+    path = _journals_map_path()
+    if locked:                          # the caller already holds _journals_locked()
+        return _journal_owner_locked(agent_id, path)
+    with _journals_locked():
+        return _journal_owner_locked(agent_id, path)
+
+
+def _journal_owner_locked(agent_id, path):
+    agents = _read_journals_map(path)
+    if agent_id in agents:
+        return agents[agent_id]
+    if agent_id in agents.values():     # never two ids on one folder
+        raise ValueError("this agent's journal is already taken")
+    agents[agent_id] = agent_id
+    _write_journals_map(path, agents)
+    return agent_id
+
+
+def bind_legacy_journal(name, agent_id):
+    """The owner's act: hand the journal written before agent ids existed (<root>/pen/<name>) to one agent id.
+    Allowed when the id has no journal recorded yet, or only its own default folder with nothing written in it (a
+    read-only first use). Refused when the id has written entries under its own folder (they stay where they are),
+    when it is already bound to an old journal, when another id holds that journal, or when there is no such
+    journal. Never reachable from a room: only this function (and the command below) writes a binding."""
+    from engine.pen import validate_writer
+    validate_writer(agent_id)
+    validate_writer(name)
+    legacy = os.path.join(server.Config.root, "pen", name)
+    if not os.path.isdir(legacy) or os.path.islink(legacy):
+        raise ValueError("no journal named " + name)
+    path = _journals_map_path()
+    with _journals_locked():
+        agents = _read_journals_map(path)
+        if agent_id in agents:
+            if agents[agent_id] != agent_id:
+                raise ValueError("this agent already has a journal")
+            if _has_entries(os.path.join(server.Config.root, "pen", agent_id)):
+                raise ValueError("this agent already wrote entries in its own journal")
+        if name in agents.values():
+            raise ValueError("that journal already belongs to another agent")
+        agents[agent_id] = name
+        _write_journals_map(path, agents)
+
+
+def main(argv=None):
+    """python3 mcp/engine_extension.py bind-legacy-journal --root <scriptorium root> <old name> <agent id>"""
+    import argparse
+    ap = argparse.ArgumentParser(prog="engine_extension.py")
+    sub = ap.add_subparsers(dest="command", required=True)
+    b = sub.add_parser("bind-legacy-journal", help="give a journal from before agent ids to one agent id")
+    b.add_argument("--root", default=os.environ.get("SCRIPTORIUM_ROOT"))
+    b.add_argument("name")
+    b.add_argument("agent_id")
+    a = ap.parse_args(argv)
+    server.Config.root = server.checked_root(a.root)
+    if REPO not in sys.path:
+        sys.path.append(REPO)
+    try:
+        bind_legacy_journal(a.name, a.agent_id)
+    except (OSError, ValueError) as e:
+        raise SystemExit(str(e))
+    print("bound journal " + a.name + " to " + a.agent_id)
 
 
 # ---- the two reads, with the room's private access applied
@@ -285,7 +450,18 @@ def handle(msg, caller):
         if agent is None and name not in READ_TOOLS:
             return server._result(msg["id"], {"content": [{"type": "text", "text": "a write needs a badge"}],
                                               "isError": True})
-    answer = server.handle(msg, agent)
+        if agent is not None and (name in server.JOURNAL_METHODS or name in server.PEN_ALIASES):
+            # The record stays locked through the call, so an owner's binding never lands between choosing the
+            # folder and writing in it.
+            with contextlib.ExitStack() as held:
+                try:
+                    held.enter_context(_journals_locked())
+                    owner = journal_owner(agent, locked=True)   # the folder recorded for this agent id
+                except (OSError, ValueError):
+                    return server._result(msg["id"], {"content": [{"type": "text", "text": "this agent's journal "
+                                                      "could not be opened"}], "isError": True})
+                return server.handle(msg, owner)
+    answer = server.handle(msg, agent["id"] if agent else None)    # notes written carry the agent id as owner
     if msg["method"] == "tools/list" and answer and "result" in answer:
         tools = answer["result"]["tools"] + EXTRA_TOOLS
         if not caller.private:
@@ -326,3 +502,7 @@ def route(h):
         return _reply(h, 202) if not answers else _reply(h, 200, answers)
     answer = handle(body, caller)
     return _reply(h, 202) if answer is None else _reply(h, 200, answer)
+
+
+if __name__ == "__main__":
+    main()
