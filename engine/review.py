@@ -226,9 +226,13 @@ def set_card_private(cards_dir, out, key, private):
         wm.write_atomic(fpath, facts)
     try:
         wm.write_atomic(path, card)
-    except BaseException:
+    except BaseException as card_error:
         if had_facts:
-            wm.write_atomic(fpath, before)
+            try:
+                wm.write_atomic(fpath, before)
+            except BaseException as rollback_error:
+                raise OSError("could not save the card (%s), and could not put the facts back (%s): %s may no "
+                              "longer match its card" % (card_error, rollback_error, fpath)) from card_error
         raise
 
 
@@ -385,7 +389,7 @@ class RunLock:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, help="the nightly run's folder")
-    ap.add_argument("--cards", default=None, help="the folder of person cards (needed for accept and set-card-private)")
+    ap.add_argument("--cards", default=None, help="the folder of person cards (needed for accept, set-card-private and add-fact)")
     ap.add_argument("--expect", default=None, help="for remove-fact, edit-fact and set-fact-private: the fact's fingerprint; a different fact at that number is refused")
     ap.add_argument("action", choices=["list", "accept", "dismiss", "remove-fact", "edit-fact", "held", "keep-held", "drop-held",
                                        "set-fact-private", "set-card-private", "add-fact"])

@@ -826,10 +826,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(202) if answer is None else self._send(200, answer)
 
 
-def configure(root, key, writers=None, pen_ref=None, timezone=None):
-    """Validate the settings; raise SystemExit with a plain reason when the server must not start."""
-    if not key or len(key) < 16:
-        raise SystemExit("refusing to start: set SCRIPTORIUM_MCP_KEY to a random key of at least 16 characters")
+def checked_root(root):
+    """The real path of the one folder the tools may use; SystemExit with a plain reason when it cannot be."""
     if not root:
         raise SystemExit("refusing to start: --root is required (the one folder the tools may read and write)")
     real = os.path.realpath(os.path.expanduser(root))
@@ -837,6 +835,14 @@ def configure(root, key, writers=None, pen_ref=None, timezone=None):
         raise SystemExit(f"refusing to start: {root} is not a folder")
     if real == os.path.realpath(os.path.expanduser("~")) or real == os.path.sep:
         raise SystemExit("refusing to start: --root must be a dedicated folder, not your home folder or /")
+    return real
+
+
+def configure(root, key, writers=None, pen_ref=None, timezone=None):
+    """Validate the settings; raise SystemExit with a plain reason when the server must not start."""
+    if not key or len(key) < 16:
+        raise SystemExit("refusing to start: set SCRIPTORIUM_MCP_KEY to a random key of at least 16 characters")
+    real = checked_root(root)
     Config.root, Config.key = real, key
     Config.keys = {key: None}
     sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..")))
