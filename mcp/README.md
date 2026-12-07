@@ -16,8 +16,12 @@ engine serves Antechamber and Scriptorium together. In the engine's settings fil
 - Every call needs a room key from the engine (`Authorization: Bearer <room key>`, badge in `X-Antechamber-Badge`).
   No key, an unknown key or a cancelled key is refused.
 - The agent that writes is the one on the badge. An `agent` named in a call is ignored. A write needs a badge.
+- Journal tools (`journal_write`, `journal_edit`, `journal_delete` and the reads) need only a badge. Each agent gets
+  its own journals, the same ones from every room its badges are in, and never another agent's.
+- `write_notes`, `write_memories` and `write_people` read exports and write folders, so they need a room with private
+  access as well as a badge. Other rooms are told the tool does not exist. Notes carry the badge's agent as their owner.
 - `people_read` and `you_read` give private facts only to rooms with private access. Other rooms get who a person is
-  (name, nicknames, pronouns, chat ids) and the shared facts.
+  (name, nicknames, pronouns, accounts, chat ids) and the shared facts.
 - The route is local only. The engine's remote door admits `POST /mcp` alone.
 
 ## The old way: the standalone server

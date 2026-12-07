@@ -416,8 +416,8 @@ def tz_args(args):
     return ["--timezone", tz]
 
 
-def run_tool(name, args):
-    """(text, is_error)."""
+def run_tool(name, args, owner=None):
+    """(text, is_error). `owner`: the one agent the caller is bound to; notes written by this call carry it."""
     if ENGINE is None:
         return "the writers are not installed next to this server", True
     try:
@@ -429,6 +429,8 @@ def run_tool(name, args):
                    "--export", inside_root(args.get("export"), "file"), "--out", inside_root(args.get("out")),
                    "--prompt", "public", "--limit", str(limit), "--skip-existing",
                    "--max-pieces", str(MAX_PIECES_PER_CALL)] + model_args(args) + tz_args(args)
+            if owner:
+                cmd.append("--owner=" + owner)
         elif name == "write_people":
             cmd = [sys.executable, os.path.join(ENGINE, "write_people.py"),
                    "--export", inside_root(args.get("export"), "file"),
@@ -734,6 +736,11 @@ def _dispatch_meta(msg, agents, *, store=None, history=None):
     return "done", _error(rid, -32601, f"method not found: {method}")
 
 
+def _sole(agents):
+    """The owner of what a writer makes: the key's one agent, or None when the key names none or several."""
+    return agents[0] if agents and len(agents) == 1 else None
+
+
 def handle(msg, writer=None, *, surface=None, policy=None, store=None, fields=None, history=None):
     """One JSON-RPC message -> its response dict, or None for a notification.
 
@@ -745,7 +752,7 @@ def handle(msg, writer=None, *, surface=None, policy=None, store=None, fields=No
     rid, name, args, effective_history = payload
     text, is_error = (pen_tool(name, args, agents, surface=surface, policy=policy, store=store,
                                fields=fields, history=effective_history)
-                      if name in JOURNAL_METHODS or name in PEN_ALIASES else run_tool(name, args))
+                      if name in JOURNAL_METHODS or name in PEN_ALIASES else run_tool(name, args, _sole(agents)))
     return _result(rid, {"content": [{"type": "text", "text": text}], "isError": bool(is_error)})
 
 
@@ -758,7 +765,7 @@ async def handle_async(msg, writer=None, *, surface=None, policy=None, store=Non
     rid, name, args, effective_history = payload
     text, is_error = (await pen_tool_async(name, args, agents, surface=surface, policy=policy, store=store,
                                            fields=fields, history=effective_history)
-                      if name in JOURNAL_METHODS or name in PEN_ALIASES else run_tool(name, args))
+                      if name in JOURNAL_METHODS or name in PEN_ALIASES else run_tool(name, args, _sole(agents)))
     return _result(rid, {"content": [{"type": "text", "text": text}], "isError": bool(is_error)})
 
 

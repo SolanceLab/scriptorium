@@ -799,6 +799,8 @@ def main(argv=None):
                     help="agent name to send to the model in built-in prompts")
     ap.add_argument("--platform", default=os.environ.get("SCRIPTORIUM_PLATFORM"),
                     help="platform to append to the agent tag in built-in prompts")
+    ap.add_argument("--owner", default=None,
+                    help="the agent these notes belong to (the engine passes the caller's badge); kept in each file")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--timezone", default=os.environ.get("MEMORY_WRITER_TZ") or None,
                     help="IANA time zone for calendar days, e.g. Asia/Jakarta (default: the export's own, UTC)")
@@ -864,6 +866,8 @@ def main(argv=None):
         res = write_conversation(conv, template, model_cmd, a.timeout, tz=a.timezone, api_call=api_call,
                                  builtin_prompt=a.prompt in PROMPTS)
         res["writer"] = dict(record, seconds=round(time.time() - t0, 1))
+        if a.owner:
+            res["owner"] = a.owner
         if a.api:
             res = _redact(res, key)
         write_atomic(path, res)

@@ -13,13 +13,15 @@ Named in the engine's settings file:
 
 Every call needs a room key from the engine (Authorization: Bearer <room key>, the badge in X-Antechamber-Badge),
 checked by the engine's rooms module the same way as the engine's own /mcp. No key, an unknown or cancelled key, or a
-badge from another room is refused. The writing agent is the key's badge (rooms.writer); an `agent` or `writer` named
-in the arguments is dropped. A call that writes needs a badge. The writers over exports and folders (write_notes,
-write_memories, write_people) run only for a room with private access (the owner's rooms); any other room is told they
-are unknown tools. Journal tools stay open to any room with a badge, written as the badge's agent.
+badge from another room is refused. The writing agent is the key's badge (rooms.writer: the agent the owner bound to
+that badge, never a name in the request); an `agent` or `writer` in the arguments is dropped. Journals are keyed on
+it, so one agent's badges in several rooms share its journals. Notes write_notes makes carry it as their owner. A
+call that writes needs a badge. The writers over exports and folders (write_notes,
+write_memories, write_people) run only for a room with private access (the owner's rooms); any other room gets the same error as for a
+tool that does not exist, with or without a badge. Journal tools stay open to any room with a badge, written as the badge's agent.
 
 The tools are mcp/server.py's (same handlers, same checks), plus two reads: people_read and you_read. A room without
-private access gets identity fields (name, nicknames, pronouns, chat ids) and shared facts only; private facts are left
+private access gets identity fields (name, nicknames, pronouns, accounts, chat ids) and shared facts only; private facts are left
 out with nothing in their place; that output is built from named fields only (SECTION_KEYS and the *_KEYS lists).
 This route is local only: the engine's remote door admits POST /mcp alone.
 Standard library only."""
@@ -61,9 +63,9 @@ IDENTITY_KEYS = ("conversation_id", "title", "aka", "nicknames", "pronouns", "ac
 CARD_BOOKKEEPING = ("rejected", "calls", "writer")
 # What a room without private access may receive, field by field. Output for such a room is built from these lists,
 # never by deleting fields from the stored record, so a field added later stays out until it is named here.
+ACCOUNT_KEYS = ("platform", "handle")              # an account inside a card's identity
 YOU_FACT_KEYS = ("id", "section", "fact", "quote", "source", "said_on", "private")
 PEOPLE_FACT_KEYS = ("fact", "quote", "source", "said_on", "private")
-CARD_MEMORY_KEYS = ("summary", "excerpt", "source_session_date", "private")
 SECTION_KEYS = ("id", "name")                     # plus starting_page when the section is not a legacy private one
 # Tools that run the writers over exports and folders (cards, notes, out, memories): owner's rooms only. Every
 # server tool that is not a journal tool is one; a new tool there is owner-only until it is judged otherwise.
@@ -166,6 +168,25 @@ def _pick(item, keys):
     return {k: item[k] for k in keys if k in item}
 
 
+def _identity(card):
+    """A card's identity fields only, each built from named parts: text, lists of text, and accounts as
+    {platform, handle}. Anything else in them is left out."""
+    shown = {}
+    for k in IDENTITY_KEYS:
+        if k not in card:
+            continue
+        v = card[k]
+        if k == "accounts":
+            v = [{f: a[f] for f in ACCOUNT_KEYS if isinstance(a.get(f), str)}
+                 for a in (v if isinstance(v, list) else []) if isinstance(a, dict)]
+        elif isinstance(v, list):
+            v = [x for x in v if isinstance(x, (str, int)) and not isinstance(x, bool)]
+        elif not isinstance(v, str):
+            continue
+        shown[k] = v
+    return shown
+
+
 def people_read(args, private_ok):
     import review
     cards = _folders["cards"]
@@ -196,8 +217,7 @@ def people_read(args, private_ok):
         shown = {k: v for k, v in card.items() if k not in CARD_BOOKKEEPING}
         shown["facts"] = facts
     else:
-        shown = _pick(card, IDENTITY_KEYS)
-        shown["memories"] = [_pick(m, CARD_MEMORY_KEYS) for m in card.get("memories") or [] if _shared(m)]
+        shown = _identity(card)
         shown["facts"] = [_pick(f, PEOPLE_FACT_KEYS) for f in facts if _shared(f)]
     return json.dumps(dict(shown, person=key), ensure_ascii=False), False
 
@@ -229,30 +249,44 @@ EXTRA_HANDLERS = {"people_read": people_read, "you_read": you_read}
 
 
 # ---- one JSON-RPC message
+UNKNOWN_TOOL = "unknown tool"     # one answer for a tool that is not here and one this room may not run
+
+
+def _callable():
+    return set(EXTRA_HANDLERS) | server._callable_names(server._effective_history(None, None))
+
+
 def handle(msg, caller):
-    agent = badge_agent(caller)
-    if isinstance(msg, dict) and msg.get("id") is None and isinstance(msg.get("method"), str):
-        return None             # a notification: answered with nothing and never run, here as in server.handle
-    if isinstance(msg, dict) and msg.get("method") == "tools/call":
-        params = msg.get("params", {})
+    """Framing first (as server.handle checks it), before anything runs: a malformed message gets a JSON-RPC error."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        return server._error(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid request")
+    if msg["method"] == "tools/call":
+        # The call's shape is checked before the notification return, so a malformed call is never silently dropped.
+        params = msg["params"] if "params" in msg else {}
         if not isinstance(params, dict):
-            return server._error(msg["id"], -32602, "params must be an object")
-        name, args = params.get("name"), params.get("arguments", {})
-        if isinstance(args, dict) and agent is not None:
-            args = {k: v for k, v in args.items() if k not in ("agent", "writer")}   # the badge says who writes
-            msg = dict(msg, params=dict(params, arguments=args))
+            return server._error(msg.get("id"), -32602, "params must be an object")
+        if not isinstance(params.get("name"), str):
+            return server._error(msg.get("id"), -32602, UNKNOWN_TOOL)
+        if not isinstance(params["arguments"] if "arguments" in params else {}, dict):
+            return server._error(msg.get("id"), -32602, "arguments must be an object")
+    if msg.get("id") is None:
+        return None             # a notification: answered with nothing and never run, here as in server.handle
+    agent = badge_agent(caller)
+    if msg["method"] == "tools/call":
+        name = params["name"]
+        if name not in _callable() or (name in WRITER_TOOLS and not caller.private):
+            return server._error(msg["id"], -32602, UNKNOWN_TOOL)    # the same with or without a badge
+        args = params["arguments"] if "arguments" in params else {}
+        args = {k: v for k, v in args.items() if k not in ("agent", "writer")}   # the badge says who writes
+        msg = dict(msg, params=dict(params, arguments=args))
         if name in EXTRA_HANDLERS:
-            if not isinstance(args, dict):
-                return server._error(msg["id"], -32602, "arguments must be an object")
             text, is_error = EXTRA_HANDLERS[name](args, bool(caller.private))
             return server._result(msg["id"], {"content": [{"type": "text", "text": text}], "isError": is_error})
-        if name in WRITER_TOOLS and not caller.private:
-            return server._error(msg["id"], -32602, f"unknown tool: {name}")    # the same as a tool that is not here
         if agent is None and name not in READ_TOOLS:
             return server._result(msg["id"], {"content": [{"type": "text", "text": "a write needs a badge"}],
                                               "isError": True})
     answer = server.handle(msg, agent)
-    if isinstance(msg, dict) and msg.get("method") == "tools/list" and answer and "result" in answer:
+    if msg["method"] == "tools/list" and answer and "result" in answer:
         tools = answer["result"]["tools"] + EXTRA_TOOLS
         if not caller.private:
             tools = [t for t in tools if t["name"] not in WRITER_TOOLS]

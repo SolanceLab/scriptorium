@@ -6,8 +6,10 @@ import io
 import json
 import os
 import sys
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mcp"))
@@ -24,7 +26,7 @@ class FakeCaller:
 class FakeRegistry:
     def __init__(self):
         self.rooms = {}        # key -> (room id, private)
-        self.badges = {}       # badge -> (room id, agent)
+        self.badges = {}       # badge -> (room id, agent name[, agent record]); rooms.py keeps the name only
         self.cancelled = set()
 
     def identify(self, key, badge=None):
@@ -35,7 +37,7 @@ class FakeRegistry:
         if badge:
             if badge not in self.badges or self.badges[badge][0] != room_id:
                 return None
-            agent = self.badges[badge][1]
+            agent = self.badges[badge][1]       # what rooms.Caller.agent carries: the name bound by the owner
         return FakeCaller(room_id, private, agent)
 
 
@@ -97,6 +99,7 @@ class FakeHandler:
 
 
 ALLOWED_KEY, BARRED_KEY, CANCELLED_KEY = "ak_room_" + "a" * 20, "ak_room_" + "b" * 20, "ak_room_" + "c" * 20
+LUCA_CC_KEY, LUCA_CODEX_KEY, OTHER_KEY = "ak_room_" + "d" * 20, "ak_room_" + "e" * 20, "ak_room_" + "f" * 20
 YOU = {"sections": [{"id": "about", "name": "About me", "starting_page": "Shared page."},
                     {"id": "old", "name": "Old section", "starting_page": "Legacy hidden page.", "private": True,
                      "note": "extra"}],
@@ -105,6 +108,7 @@ YOU = {"sections": [{"id": "about", "name": "About me", "starting_page": "Shared
        "removed": [], "processed": [], "allowed_channels": ["old name"]}
 CARD = {"conversation_id": "person:alma", "title": "Alma (person card)", "aka": ["Al"], "pronouns": "she/her",
         "discord_ids": ["418273650192837465"], "calls": 3,
+        "accounts": [{"platform": "Instagram", "handle": "alma.cello", "note": "met at the bar", "private": True}],
         "memories": [{"summary": "Secret tea habit.", "excerpt": "q tea"},
                      {"summary": "Moved to Porto.", "excerpt": "q porto", "private": False}],
         "rejected": [{"item": {"summary": "Rejected secret."}}]}
@@ -130,7 +134,13 @@ class EngineExtension(unittest.TestCase):
         reg.rooms = {ALLOWED_KEY: ("r-allowed", True), BARRED_KEY: ("r-barred", False),
                      CANCELLED_KEY: ("r-gone", True)}
         reg.cancelled = {CANCELLED_KEY}
-        reg.badges = {"badge-alpha": ("r-allowed", "alpha"), "badge-beta": ("r-barred", "beta")}
+        reg.rooms.update({LUCA_CC_KEY: ("r-luca-cc", False), LUCA_CODEX_KEY: ("r-luca-codex", False),
+                          OTHER_KEY: ("r-other", False)})
+        reg.badges = {"badge-alpha": ("r-allowed", "alpha"), "badge-beta": ("r-barred", "beta"),
+                      "badge-luca-cc": ("r-luca-cc", "luca", "agent-luca"),
+                      "badge-luca-codex": ("r-luca-codex", "luca", "agent-luca"),
+                      # the same display name, a different agent record (a room that named its own badge "luca")
+                      "badge-other-luca": ("r-other", "luca", "agent-impostor")}
         self.service = FakeService({"scriptorium": {"root": self.root}})
         ext.register(self.service, rooms_module=self.rooms)
 
@@ -201,7 +211,8 @@ class EngineExtension(unittest.TestCase):
             self.assertNotIn(secret, card)
         doc = json.loads(card)
         self.assertEqual((doc["pronouns"], doc["aka"], doc["title"]), ("she/her", ["Al"], "Alma (person card)"))
-        self.assertIn("Moved to Porto", card)
+        self.assertNotIn("Moved to Porto", card)      # card memories never reach a barred room
+        self.assertNotIn("met at the bar", card)
         self.assertIn("Plays the cello", card)
         you, err = self.call("you_read", {}, key=BARRED_KEY, badge=None)
         self.assertFalse(err, you)
@@ -238,8 +249,12 @@ class EngineExtension(unittest.TestCase):
         unknown = self.raw_call("no_such_tool", args, BARRED_KEY, "badge-beta")
         self.assertIn("error", unknown)
         for name in ("write_notes", "write_memories", "write_people"):
-            answer = self.raw_call(name, args, BARRED_KEY, "badge-beta")
-            self.assertEqual(answer["error"], dict(unknown["error"], message=f"unknown tool: {name}"))
+            for badge in ("badge-beta", None):
+                answer = self.raw_call(name, args, BARRED_KEY, badge)
+                self.assertEqual(answer, unknown, (name, badge))
+        self.assertEqual(self.raw_call("no_such_tool", args, BARRED_KEY, None), unknown)
+        self.assertEqual(self.raw_call("no_such_tool", args, ALLOWED_KEY, None), unknown)
+        self.assertEqual(self.raw_call("no_such_tool", args, ALLOWED_KEY, "badge-alpha"), unknown)
         self.assertEqual(ext.WRITER_TOOLS, {t["name"] for t in server.TOOLS})
         listed = self.post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, BARRED_KEY, "badge-beta")
         names = {t["name"] for t in listed.obj["result"]["tools"]}
@@ -247,13 +262,80 @@ class EngineExtension(unittest.TestCase):
         self.assertIn("journal_write", names)
 
     def test_allowed_room_can_run_each_writer_tool(self):
-        args = {"export": "missing.json", "out": "notes", "memories": "notes"}
-        for name in ("write_notes", "write_memories", "write_people"):
-            answer = self.raw_call(name, args, ALLOWED_KEY, "badge-alpha")
-            self.assertIn("result", answer, answer)       # reached the writer's own argument checks
-            text = answer["result"]["content"][0]["text"]
-            self.assertNotIn("unknown tool", text)
-            self.assertNotIn("badge", text)
+        with open(os.path.join(self.root, "export.json"), "w", encoding="utf-8") as f:
+            json.dump([], f)
+        os.makedirs(os.path.join(self.root, "notes"))
+        args = {"export": "export.json", "out": "notes", "memories": "notes", "agent": "mallory"}
+        ran = []
+
+        def fake_run(cmd, **kw):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="wrote it\n", stderr="")
+
+        with mock.patch.object(server.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(server, "ENGINE", os.path.join(HERE, "..", "engine")):
+            for name in ("write_notes", "write_memories", "write_people"):
+                answer = self.raw_call(name, args, ALLOWED_KEY, "badge-alpha")
+                self.assertEqual(answer["result"], {"content": [{"type": "text", "text": "wrote it"}],
+                                                    "isError": False}, name)
+        self.assertEqual([os.path.basename(c[1]) for c in ran], ["write_notes.py", "write_notes.py", "write_people.py"])
+        for cmd in ran[:2]:
+            self.assertIn("--owner=alpha", cmd)         # the badge's agent owns the notes
+            self.assertNotIn("mallory", " ".join(cmd))
+        self.assertIn(os.path.join(self.root, "export.json"), ran[0])
+
+    def test_one_agent_shares_its_journal_across_rooms(self):
+        text, err = self.call("journal_write", {"collection": "journal", "body": "luca's line"},
+                              key=LUCA_CC_KEY, badge="badge-luca-cc")
+        self.assertFalse(err, text)
+        entry = json.loads(text)["id"]
+        text, err = self.call("journal_read", {"id": entry}, key=LUCA_CODEX_KEY, badge="badge-luca-codex")
+        self.assertFalse(err, text)
+        self.assertEqual(json.loads(text)["body"], "luca's line")
+        text, err = self.call("journal_read", {"id": entry}, key=BARRED_KEY, badge="badge-beta")
+        self.assertTrue(err)                            # another agent never reads it
+        self.assertNotIn("luca's line", text)
+
+    @unittest.expectedFailure
+    def test_same_name_different_agent_record_is_not_shared(self):
+        # TODO(antechamber join fix): rooms.py binds a badge to an agent *name* only, and redeem_join_code takes the
+        # agent names from the joining computer's request. Two different agents with the same display name therefore
+        # look the same here. Once rooms.py keeps an agent record (an agent id the owner binds each badge to) and
+        # Caller exposes it, key the journal on that id in engine_extension.badge_agent and this test passes.
+        text, err = self.call("journal_write", {"collection": "journal", "body": "luca's line"},
+                              key=LUCA_CC_KEY, badge="badge-luca-cc")
+        self.assertFalse(err, text)
+        text, err = self.call("journal_read", {"id": json.loads(text)["id"]}, key=OTHER_KEY, badge="badge-other-luca")
+        self.assertTrue(err)
+        self.assertNotIn("luca's line", text)
+
+    def test_malformed_messages_get_a_jsonrpc_error_before_any_dispatch(self):
+        cases = [
+            {"id": 1, "method": "tools/call", "params": {"name": "you_read", "arguments": {}}},            # no jsonrpc
+            {"jsonrpc": "1.0", "id": 1, "method": "tools/call", "params": {"name": "people_read"}},
+            {"jsonrpc": "2.0", "id": 1, "method": 7},
+            {"jsonrpc": "2.0", "id": 1},
+            {"method": "tools/call", "params": {"name": "you_read"}},                                      # no id either
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": ["you_read"]}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "you_read", "arguments": []}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": None},
+            {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": 7}},                             # id absent
+            {"jsonrpc": "2.0", "id": None, "method": "tools/call", "params": {"name": 7}},                 # id null
+            {"jsonrpc": "2.0", "method": "tools/call", "params": None},                                    # id absent
+            {"jsonrpc": "2.0", "id": None, "method": "tools/call", "params": {"name": "you_read", "arguments": []}},
+            ["not", "a", "message"],
+        ]
+        for body in cases:
+            for key in (ALLOWED_KEY, BARRED_KEY):
+                h = self.post([body], key, None)
+                self.assertEqual(h.code, 200, body)
+                self.assertEqual(len(h.obj), 1, body)
+                self.assertIn("error", h.obj[0], body)
+                self.assertNotIn("result", h.obj[0], body)
+            if isinstance(body, dict):                  # a bare list is a batch: each item answered above
+                h = self.post(body, ALLOWED_KEY, "badge-alpha")
+                self.assertEqual(h.code, 200, body)
+                self.assertIn("error", h.obj, body)
 
     def test_barred_room_journal_write_is_the_badges_agent(self):
         text, err = self.call("journal_write", {"collection": "journal", "body": "from beta", "agent": "alpha"},
@@ -273,9 +355,9 @@ class EngineExtension(unittest.TestCase):
         self.assertNotIn("Legacy hidden page", json.dumps(you))
         self.assertEqual([set(f) for f in you["facts"]], [{"id", "section", "fact", "quote", "private"}])
         card = json.loads(self.call("people_read", {"person": "alma"}, key=BARRED_KEY, badge="badge-beta")[0])
-        self.assertEqual(set(card), {"conversation_id", "title", "aka", "pronouns", "discord_ids", "memories",
+        self.assertEqual(set(card), {"conversation_id", "title", "aka", "pronouns", "discord_ids", "accounts",
                                      "facts", "person"})
-        self.assertEqual([set(m) for m in card["memories"]], [{"summary", "excerpt", "private"}])
+        self.assertEqual(card["accounts"], [{"platform": "Instagram", "handle": "alma.cello"}])
         self.assertEqual([set(f) for f in card["facts"]], [{"fact", "quote", "private"}])
         allowed = json.loads(self.call("you_read", {})[0])
         self.assertIn("Legacy hidden page", json.dumps(allowed))
