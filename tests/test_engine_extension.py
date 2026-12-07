@@ -97,7 +97,9 @@ class FakeHandler:
 
 
 ALLOWED_KEY, BARRED_KEY, CANCELLED_KEY = "ak_room_" + "a" * 20, "ak_room_" + "b" * 20, "ak_room_" + "c" * 20
-YOU = {"sections": [{"id": "about", "name": "About me", "starting_page": ""}],
+YOU = {"sections": [{"id": "about", "name": "About me", "starting_page": "Shared page."},
+                    {"id": "old", "name": "Old section", "starting_page": "Legacy hidden page.", "private": True,
+                     "note": "extra"}],
        "facts": [{"id": "y1", "section": "about", "fact": "Owner hides a diary.", "quote": "q diary"},
                  {"id": "y2", "section": "about", "fact": "Owner runs at dawn.", "quote": "q run", "private": False}],
        "removed": [], "processed": [], "allowed_channels": ["old name"]}
@@ -224,6 +226,59 @@ class EngineExtension(unittest.TestCase):
             text, err = self.call("people_read", {"person": person}, key=BARRED_KEY, badge="badge-beta")
             self.assertTrue(err)
             self.assertNotIn("diary", text)
+
+    def raw_call(self, name, args, key, badge):
+        h = self.post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}},
+                      key, badge)
+        self.assertEqual(h.code, 200, h.obj)
+        return h.obj
+
+    def test_barred_room_is_refused_each_writer_tool(self):
+        args = {"export": "x.json", "out": "notes", "memories": "notes"}
+        unknown = self.raw_call("no_such_tool", args, BARRED_KEY, "badge-beta")
+        self.assertIn("error", unknown)
+        for name in ("write_notes", "write_memories", "write_people"):
+            answer = self.raw_call(name, args, BARRED_KEY, "badge-beta")
+            self.assertEqual(answer["error"], dict(unknown["error"], message=f"unknown tool: {name}"))
+        self.assertEqual(ext.WRITER_TOOLS, {t["name"] for t in server.TOOLS})
+        listed = self.post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, BARRED_KEY, "badge-beta")
+        names = {t["name"] for t in listed.obj["result"]["tools"]}
+        self.assertFalse(names & ext.WRITER_TOOLS)
+        self.assertIn("journal_write", names)
+
+    def test_allowed_room_can_run_each_writer_tool(self):
+        args = {"export": "missing.json", "out": "notes", "memories": "notes"}
+        for name in ("write_notes", "write_memories", "write_people"):
+            answer = self.raw_call(name, args, ALLOWED_KEY, "badge-alpha")
+            self.assertIn("result", answer, answer)       # reached the writer's own argument checks
+            text = answer["result"]["content"][0]["text"]
+            self.assertNotIn("unknown tool", text)
+            self.assertNotIn("badge", text)
+
+    def test_barred_room_journal_write_is_the_badges_agent(self):
+        text, err = self.call("journal_write", {"collection": "journal", "body": "from beta", "agent": "alpha"},
+                              key=BARRED_KEY, badge="badge-beta")
+        self.assertFalse(err, text)
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "pen", "beta")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "pen", "alpha")))
+        text, err = self.call("journal_read", {"id": json.loads(text)["id"]}, key=BARRED_KEY, badge="badge-beta")
+        self.assertFalse(err, text)
+        self.assertEqual(json.loads(text)["body"], "from beta")
+
+    def test_barred_output_has_exactly_the_allowlisted_fields(self):
+        you = json.loads(self.call("you_read", {}, key=BARRED_KEY, badge=None)[0])
+        self.assertEqual(set(you), {"sections", "facts"})
+        self.assertEqual(you["sections"], [{"id": "about", "name": "About me", "starting_page": "Shared page."},
+                                           {"id": "old", "name": "Old section"}])
+        self.assertNotIn("Legacy hidden page", json.dumps(you))
+        self.assertEqual([set(f) for f in you["facts"]], [{"id", "section", "fact", "quote", "private"}])
+        card = json.loads(self.call("people_read", {"person": "alma"}, key=BARRED_KEY, badge="badge-beta")[0])
+        self.assertEqual(set(card), {"conversation_id", "title", "aka", "pronouns", "discord_ids", "memories",
+                                     "facts", "person"})
+        self.assertEqual([set(m) for m in card["memories"]], [{"summary", "excerpt", "private"}])
+        self.assertEqual([set(f) for f in card["facts"]], [{"fact", "quote", "private"}])
+        allowed = json.loads(self.call("you_read", {})[0])
+        self.assertIn("Legacy hidden page", json.dumps(allowed))
 
 
 if __name__ == "__main__":
