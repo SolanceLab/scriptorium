@@ -137,6 +137,37 @@ describe('People: private facts', () => {
     })
   }
 
+  it('Enter pressed twice while a fact is being added adds it once', async () => {
+    const { db, adapter } = peopleStore()
+    let release
+    const real = adapter.addFact.getMockImplementation()
+    adapter.addFact.mockImplementationOnce(async (...a) => { await new Promise((r) => { release = r }); return real(...a) })
+    setHost({ adapter })
+    const { el } = await mount(People)
+    await click(el, 'Found in chats')
+    const input = el.querySelector('input[aria-label="Add a fact"]')
+    await type(input, 'Plays the cello.')
+    const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await act(async () => { enter(); enter() })   // the second Enter lands before any render
+    await act(async () => { enter() })
+    await act(async () => { release() })
+    await act(async () => {})
+    expect(adapter.addFact).toHaveBeenCalledTimes(1)
+    expect(db.facts.filter((f) => f.fact === 'Plays the cello.').length).toBe(1)
+  })
+
+  it('the card switch updates the private count, so the line is right even when the facts cannot be read', async () => {
+    const { adapter } = peopleStore()
+    adapter.listFacts.mockImplementation(async () => { throw new Error('offline') })
+    setHost({ adapter })
+    const { el } = await mount(People)
+    expect(el.textContent).toContain('New facts start private. 1 of 2 facts is shared.')
+    await flip(cardSwitch(el))
+    expect(el.textContent).toContain('New facts start shared. 0 of 2 facts are private.')
+    await flip(cardSwitch(el))
+    expect(el.textContent).toContain('New facts start private. 0 of 2 facts are shared.')
+  })
+
   it('one fact can still be flipped after the card switch, and the count follows', async () => {
     const { adapter } = peopleStore()
     setHost({ adapter })

@@ -151,6 +151,31 @@ class People(unittest.TestCase):
         self.assertEqual([f.get("private") for f in self.read(self.facts_path)], [None, False])
         self.assertNotIn("all_private", self.read(self.card_path))
 
+    def test_card_switch_names_both_errors_when_the_rollback_fails_too(self):
+        self.card()
+        self.facts(None, False)
+
+        real, writes = review.wm.write_atomic, []
+
+        def fail_after_the_first(path, doc):     # the facts write lands; the card write and the rollback fail
+            writes.append(path)
+            if len(writes) > 1:
+                raise OSError("disk full at " + os.path.basename(path))
+            return real(path, doc)
+        with patch.object(review.wm, "write_atomic", side_effect=fail_after_the_first):
+            with self.assertRaises(OSError) as caught:
+                review.set_card_private(self.cards, self.out, "alma", False)
+        self.assertIn("could not save the card", str(caught.exception))
+        self.assertIn("could not put the facts back", str(caught.exception))
+        self.assertIn("person-alma.json", str(caught.exception))
+        self.assertIn("alma.json", str(caught.exception))
+
+    def test_cards_help_names_add_fact(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            review.main(["--help"])
+        self.assertIn("card-private and add-fact)", " ".join(out.getvalue().split()))
+
     def test_card_privacy_ignores_a_linked_card(self):
         target = os.path.join(self.cards, "elsewhere.json")
         self.write(target, {"all_private": False, "memories": [memory("Likes tea.", private=False)]})

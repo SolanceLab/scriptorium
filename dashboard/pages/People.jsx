@@ -135,10 +135,12 @@ function FoundInChats({ found, canPrivate = false }) {
   const [busy, setBusy] = useState(null)
   const [adding, setAdding] = useState('')
   const canAdd = typeof adapter.addFact === 'function'
+  const addingNow = useRef(false)   // set at once, so a second Enter before the next render cannot add twice
   // A fact typed by hand; the host gives it the card's saved default.
   const add = async () => {
     const text = adding.trim()
-    if (!text) return
+    if (!text || addingNow.current) return
+    addingNow.current = true
     setBusy('add'); setError(null)
     try {
       await adapter.addFact(personId, text)
@@ -146,7 +148,7 @@ function FoundInChats({ found, canPrivate = false }) {
       await load()
     } catch (err) {
       if (!isAuth(err)) setError(err.message || 'Could not save')
-    } finally { setBusy(null) }
+    } finally { addingNow.current = false; setBusy(null) }
   }
 
   const toggle = () => { const o = !open; setOpen(o); if (o && facts === null) load() }
@@ -1235,7 +1237,11 @@ export default function People() {
                 incoming={incomingCount[person.id] || 0}
                 onEdit={(p) => setEditingId(p.id)}
                 onDelete={removePerson}
-                onPrivacyChange={(id, value) => setPeople(ps => ps.map(p => p.id === id ? { ...p, all_private: value } : p))}
+                onPrivacyChange={(id, value) => setPeople(ps => ps.map(p => p.id !== id ? p : {
+                  ...p, all_private: value,
+                  // the switch sets every fact, so the host's count of private facts is now all or none
+                  ...(Number.isInteger(p.fact_count) ? { private_count: value ? p.fact_count : 0 } : {}),
+                }))}
                 deleting={deletingId === person.id}
                 canEdit={canEdit}
               />
