@@ -1,14 +1,176 @@
 // Scriptorium — Copyright (c) 2026 House of Solance. PolyForm Noncommercial 1.0.0. Required Notice: Copyright (c) 2026 House of Solance (https://github.com/SolanceLab)
-import { useState, useEffect } from 'react'
-import { useYouAdapter } from '../you-manifest.js'
+import { useState, useEffect, useRef } from 'react'
+import { useYouHost, useYouAdapter } from '../you-manifest.js'
 import { allSwitchLine } from './privacy.js'
 
+const codeClass = 'font-[JetBrains_Mono,monospace] text-sm break-all'
 const meta = 'text-sm text-[color:var(--page-dim)] break-words'
+const pillClass = 'px-2 py-0.5 text-xs uppercase tracking-[0.1em] rounded border shrink-0'
+const link = 'text-[color:var(--gold-text)] underline'
 const button = 'min-h-[44px] px-3 text-sm text-[color:var(--gold-text)] hover:underline disabled:opacity-50'
 const panel = 'space-y-4 rounded-lg border border-[color:var(--rule-mid)] bg-[color:var(--ink-deep)] p-4 sm:p-5'
 const control = 'min-h-[44px] min-w-0 max-w-full rounded border border-[color:var(--rule-strong)] bg-[color:var(--ink)] px-3 py-2 text-base'
 
+const REMOTE_WARNING = "Reached through your tunnel. Anyone holding this room's key could read what it reads."
 const CHAT_URLS = { claude: 'https://claude.ai/chat/', chatgpt: 'https://chatgpt.com/c/' }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+const isAuth = err => !!(err && err.auth === true)
+
+function safeHref(url) {
+  if (typeof url !== 'string') return ''
+  const s = url.trim()
+  if (!s || /^\s*(javascript|data|vbscript):/i.test(s)) return ''
+  return s
+}
+
+function formatDayTime(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(String(iso || ''))
+  if (!m) return String(iso || '')
+  const date = `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] || m[2]} ${m[1]}`
+  return m[4] ? `${date}, ${m[4]}` : date
+}
+
+function formatAgents(agents) {
+  if (!Array.isArray(agents) || agents.length === 0) return 'none yet'
+  const counts = new Map()
+  for (const a of agents) {
+    const key = typeof a?.name === 'string' ? a.name.toLowerCase() : ''
+    if (key) counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  const list = agents.map(a => {
+    if (!a) return ''
+    if (!a.name) return a.id || ''
+    return counts.get(a.name.toLowerCase()) > 1 && a.id ? `${a.name} (${a.id})` : a.name
+  }).filter(Boolean)
+  return list.length ? list.join(', ') : 'none yet'
+}
+
+function KindPill({ kind }) {
+  const remote = kind === 'remote'
+  return (
+    <span
+      className={pillClass}
+      style={remote
+        ? { color: 'var(--blue)', borderColor: 'var(--blue-soft, var(--blue))' }
+        : { color: 'var(--page-dim)', borderColor: 'var(--rule-mid)' }}
+    >
+      {remote ? 'remote' : 'local'}
+    </span>
+  )
+}
+
+function OldNames({ names, onClear, busy }) {
+  if (!names.length) return null
+  return (
+    <div className="space-y-2 border-t border-[color:var(--rule-mid)] pt-3">
+      <p className="text-sm font-medium">From your old list, not connected</p>
+      <p className={meta}>These typed names grant no access.</p>
+      <ul className="flex flex-wrap gap-2">
+        {names.map(item => (
+          <li key={item} className="rounded border border-[color:var(--rule-mid)] px-2 py-0.5 text-sm text-[color:var(--page-dim)]">
+            {item}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className={button} disabled={busy} onClick={onClear}>Clear</button>
+    </div>
+  )
+}
+
+function AllowedRooms({
+  hasRooms, rooms, loadFailed, authHidden, roomsError, pending, openRoom, setOpenRoom,
+  toggleRoom, oldNames, onClearOld, clearingOld, roomsUrl,
+}) {
+  if (!hasRooms) {
+    return (
+      <section className={panel} aria-labelledby="allowed-rooms">
+        <h2 id="allowed-rooms" className="text-xl font-medium">Allowed rooms</h2>
+        <p className={meta}>Rooms are managed by the engine.</p>
+        {roomsError && <p role="alert" className={meta}>{roomsError}</p>}
+        <OldNames names={oldNames} onClear={onClearOld} busy={clearingOld} />
+      </section>
+    )
+  }
+
+  return (
+    <section className={panel} aria-labelledby="allowed-rooms">
+      <h2 id="allowed-rooms" className="text-xl font-medium">Allowed rooms</h2>
+      <p className={meta}>
+        Only rooms switched on here see your Private facts. Any other room may see a sealed marker that says only
+        &quot;private&quot;, with nothing about what it holds. A new room starts switched off.
+      </p>
+      {loadFailed ? (
+        <p role="alert" className={meta}>
+          Your engine is not answering, so rooms can&apos;t be shown or changed. On the computer that runs it, run{' '}
+          <code className={codeClass}>engine status</code> to see why.
+        </p>
+      ) : authHidden ? null : rooms === null ? (
+        <p role="status" className={meta}>Loading…</p>
+      ) : (
+        <>
+          {roomsError && <p role="alert" className={meta}>{roomsError}</p>}
+          {rooms.length === 0 ? (
+            <p className={meta}>No rooms are connected yet.</p>
+          ) : (
+            <ul className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {rooms.map(room => {
+                const isPrivate = Boolean(room.private ?? room.private_access)
+                const open = openRoom === room.id
+                const computer = room.computer ?? room.computer_name ?? ''
+                const lastSeen = room.last_seen ?? room.last_seen_at ?? null
+                return (
+                  <li
+                    key={room.id}
+                    className={`rounded-md border ${isPrivate ? 'border-[color:var(--gold-soft)] bg-[color:var(--gold-glow)]' : 'border-[color:var(--rule-mid)]'}`}
+                  >
+                    <div className="flex min-h-[44px] items-center gap-1 pl-3">
+                      <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={isPrivate}
+                          disabled={pending.has(room.id)}
+                          aria-label={`${room.name}: may see private facts`}
+                          onChange={e => toggleRoom(room, e.target.checked)}
+                        />
+                        <span className="min-w-0 truncate font-medium" title={room.name}>{room.name}</span>
+                      </label>
+                      <KindPill kind={room.kind} />
+                      <button
+                        type="button"
+                        className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center text-[color:var(--page-dim)] hover:text-[color:var(--page)]"
+                        aria-expanded={open}
+                        aria-controls={`room-details-${room.id}`}
+                        aria-label={`Details for ${room.name}`}
+                        onClick={() => setOpenRoom(cur => (cur === room.id ? null : room.id))}
+                      >
+                        <span aria-hidden="true" className={`inline-block transition-transform ${open ? 'rotate-180' : ''}`}>▾</span>
+                      </button>
+                    </div>
+                    {open && (
+                      <div id={`room-details-${room.id}`} className="space-y-1 border-t border-[color:var(--rule-mid)] px-3 py-2">
+                        <p className={meta}>App: {room.app}</p>
+                        {computer && <p className={meta}>Computer: {computer}</p>}
+                        <p className={meta}>{lastSeen ? 'Last seen ' + formatDayTime(lastSeen) : 'Not seen yet'}</p>
+                        <p className={meta}>Agents: {formatAgents(room.agents)}</p>
+                        {room.kind === 'remote' && <p className={meta}>{REMOTE_WARNING}</p>}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <OldNames names={oldNames} onClear={onClearOld} busy={clearingOld} />
+          <p className={meta}>
+            To add a room, connect its app. Manage keys in{' '}
+            {roomsUrl ? <a className={link} href={roomsUrl}>Rooms</a> : 'Rooms'}.
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
 
 function SourceTitle({ source }) {
   const title = source.title || source.conversation_id
@@ -187,20 +349,56 @@ function Facts({ facts, sections, save, busy, allPrivate }) {
 
 export default function You() {
   const adapter = useYouAdapter()
+  const host = useYouHost()
+  const hasRooms = typeof adapter.listRooms === 'function'
+  const roomsUrl = safeHref(adapter.roomsPageUrl || host.roomsPageUrl)
   const [doc, setDoc] = useState(null)
   const [name, setName] = useState('')
-  const [channels, setChannels] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [rooms, setRooms] = useState(null)
+  const [engineOldNames, setEngineOldNames] = useState([])
+  const [roomsLoadFailed, setRoomsLoadFailed] = useState(false)
+  const [roomsAuthHidden, setRoomsAuthHidden] = useState(false)
+  const [roomsError, setRoomsError] = useState('')
+  const [openRoom, setOpenRoom] = useState(null)
+  const [pendingRooms, setPendingRooms] = useState(() => new Set())
+  const [clearingOld, setClearingOld] = useState(false)
+  const liveRef = useRef(true)
+
+  useEffect(() => {
+    liveRef.current = true
+    return () => { liveRef.current = false }
+  }, [])
+
   useEffect(() => {
     let live = true
     adapter.readNotebook().then(data => {
-      if (!live) return
-      setDoc(data)
-      setChannels((data.allowed_channels || []).join('\n'))
-    }).catch(e => { if (live) setError(e.message) })
+      if (live) setDoc(data)
+    }).catch(e => { if (live && !isAuth(e)) setError(e.message) })
     return () => { live = false }
   }, [adapter])
+
+  useEffect(() => {
+    let live = true
+    setRooms(null)
+    setEngineOldNames([])
+    setRoomsLoadFailed(false)
+    setRoomsAuthHidden(false)
+    setRoomsError('')
+    setOpenRoom(null)
+    if (!hasRooms) return () => { live = false }
+    adapter.listRooms().then(data => {
+      if (!live) return
+      setRooms(Array.isArray(data?.rooms) ? data.rooms : [])
+      setEngineOldNames(Array.isArray(data?.old_names) ? data.old_names : [])
+    }).catch(e => {
+      if (!live) return
+      if (isAuth(e)) setRoomsAuthHidden(true)
+      else setRoomsLoadFailed(true)
+    })
+    return () => { live = false }
+  }, [adapter, hasRooms])
 
   async function save(patch) {
     setBusy(true)
@@ -209,14 +407,70 @@ export default function You() {
       setDoc(await adapter.changeNotebook(patch))
       return true
     } catch (e) {
-      setError(e.message)
+      if (!isAuth(e)) setError(e.message)
       return false
     } finally {
       setBusy(false)
     }
   }
 
+  async function toggleRoom(room, next) {
+    const id = room.id
+    const prev = Boolean(room.private ?? room.private_access)
+    setRoomsError('')
+    setPendingRooms(cur => { const s = new Set(cur); s.add(id); return s })
+    setRooms(cur => (cur || []).map(r => (r.id === id ? { ...r, private: next } : r)))
+    try {
+      const updated = await adapter.setRoomPrivate(id, next)
+      if (!liveRef.current) return
+      setRooms(cur => (cur || []).map(r => {
+        if (r.id !== id) return r
+        if (updated && typeof updated === 'object') {
+          return {
+            ...r,
+            ...updated,
+            private: typeof updated.private === 'boolean' ? updated.private : next,
+            computer: updated.computer ?? updated.computer_name ?? r.computer ?? r.computer_name,
+            agents: updated.agents ?? r.agents,
+          }
+        }
+        return { ...r, private: next }
+      }))
+    } catch (e) {
+      if (!liveRef.current) return
+      setRooms(cur => (cur || []).map(r => (r.id === id ? { ...r, private: prev } : r)))
+      if (!isAuth(e)) setRoomsError(e?.message || 'Could not update room access.')
+    } finally {
+      if (liveRef.current) {
+        setPendingRooms(cur => { const s = new Set(cur); s.delete(id); return s })
+      }
+    }
+  }
+
+  async function clearOldNames() {
+    setClearingOld(true)
+    setRoomsError('')
+    try {
+      if (hasRooms) {
+        await adapter.clearOldNames()
+        if (liveRef.current) setEngineOldNames([])
+      }
+      if (Array.isArray(doc?.allowed_channels) && doc.allowed_channels.length > 0) {
+        const updated = await adapter.changeNotebook({ op: 'set_allowed_channels', channels: [] })
+        if (liveRef.current) setDoc(updated)
+      }
+    } catch (e) {
+      if (liveRef.current && !isAuth(e)) setRoomsError(e?.message || 'Could not clear old room names.')
+    } finally {
+      if (liveRef.current) setClearingOld(false)
+    }
+  }
+
   const doubted = doc ? doc.facts.filter(fact => fact.check?.state === 'doubt') : []
+  const combinedOldNames = [...new Set([
+    ...engineOldNames,
+    ...(Array.isArray(doc?.allowed_channels) ? doc.allowed_channels : []),
+  ].map(s => String(s || '').trim()).filter(Boolean))]
 
   return (
     <main className="space-y-5">
@@ -224,18 +478,21 @@ export default function You() {
       {error && <p role="alert" className={meta}>{error}</p>}
       {!doc && !error && <p role="status" className={meta}>Loading…</p>}
       {doc && <>
-        <form className={panel} onSubmit={async e => {
-          e.preventDefault()
-          const list = [...new Set(channels.split('\n').map(s => s.trim()).filter(Boolean))]
-          if (await save({ op: 'set_allowed_channels', channels: list })) setChannels(list.join('\n'))
-        }}>
-          <label className="block space-y-1">
-            <span className="block font-medium">Allowed rooms</span>
-            <span className={meta}>One room name per line. Only these rooms see Private facts. Filtering needs host support.</span>
-            <textarea rows={2} className={control + ' block w-full'} value={channels} onChange={e => setChannels(e.target.value)} />
-          </label>
-          <button className={button} disabled={busy || channels === (doc.allowed_channels || []).join('\n')}>Save rooms</button>
-        </form>
+        <AllowedRooms
+          hasRooms={hasRooms}
+          rooms={rooms}
+          loadFailed={roomsLoadFailed}
+          authHidden={roomsAuthHidden}
+          roomsError={roomsError}
+          pending={pendingRooms}
+          openRoom={openRoom}
+          setOpenRoom={setOpenRoom}
+          toggleRoom={toggleRoom}
+          oldNames={combinedOldNames}
+          onClearOld={clearOldNames}
+          clearingOld={clearingOld}
+          roomsUrl={roomsUrl}
+        />
         <form className="flex flex-wrap gap-2" onSubmit={async e => {
           e.preventDefault()
           if (await save({ op: 'add_section', name })) setName('')

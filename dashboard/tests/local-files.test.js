@@ -37,6 +37,21 @@ describe('local files adapter', () => {
     ])
   })
 
+  it('maps rooms methods to the /rooms API and preserves roomsPageUrl', async () => {
+    const fetchImpl = vi.fn(async () => ok({ rooms: [], old_names: [] }))
+    const a = createLocalFilesAdapter({ baseUrl: '/api', fetchImpl, roomsPageUrl: 'http://127.0.0.1:8765/antechamber/rooms/page' })
+    expect(a.roomsPageUrl).toBe('http://127.0.0.1:8765/antechamber/rooms/page')
+    await a.listRooms()
+    await a.setRoomPrivate('r1', true)
+    await a.clearOldNames()
+    const calls = fetchImpl.mock.calls.map(([u, i]) => [i?.method || 'GET', u, i?.body])
+    expect(calls).toEqual([
+      ['GET', '/api/rooms', undefined],
+      ['POST', '/api/rooms/private', JSON.stringify({ id: 'r1', on: true })],
+      ['POST', '/api/rooms/old-names/clear', JSON.stringify({})],
+    ])
+  })
+
   it('turns an error body into an Error', async () => {
     const a = createLocalFilesAdapter({ fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ error: 'nope' }) }) })
     await expect(a.listPeople()).rejects.toThrow('nope')

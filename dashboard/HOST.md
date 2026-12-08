@@ -11,9 +11,30 @@ Each fact carries `private` (true or false; a fact without it is private), and
 missing); `{ op: 'set_all_private', private }` sets every fact and that default
 in one write. A host's recall filter reads the
 flag on the fact, not its section: sections only sort, and have no privacy of
-their own. Starting pages carry no flag. The allowed-rooms list
-(`allowed_channels`, empty by default so no room sees private facts until
-listed) is available to the same filter.
+their own. Starting pages carry no flag.
+
+Allowed rooms live in the engine per room, not in the notebook. To show the
+Allowed rooms grid on the You page, the You adapter also implements the three
+rooms methods below (and optionally `roomsPageUrl`). The three methods come
+together: a host with none of them shows the plain message "Rooms are managed by
+the engine" and no grid, so older hosts keep working; `you-manifest.setup` and
+`setHost` refuse a host that implements only some of them. Any old typed names
+returned in `old_names` or still left in the notebook's `allowed_channels` are
+shown once under "From your old list, not connected", grant nothing, and are
+cleared when the owner clicks Clear.
+
+### You rooms methods (optional, all three together)
+
+| Member | Shape |
+|---|---|
+| `listRooms()` | `Promise<{ rooms: [{ id, name, app, computer, kind: 'local' \| 'remote', private, last_seen, agents: [{ id, name }] }], old_names: string[] }>` |
+| `setRoomPrivate(id, on)` | `Promise<Object>` — sets whether room `id` may see private facts (`on` is boolean) and returns the updated room |
+| `clearOldNames()` | `Promise<any>` — clears the engine's list of old typed room names |
+| `roomsPageUrl` *(optional string)* | Link target for "Rooms" under the grid ("Manage keys in Rooms.") |
+
+The example host proxies these against the engine's local `/antechamber/rooms`
+owner routes (`GET /antechamber/rooms`, `GET /antechamber/rooms/old-names`,
+`POST /antechamber/rooms/private`, `POST /antechamber/rooms/old-names/clear`).
 
 The People page is a dashboard module of the Scriptorium room. The host supplies login, look and the connection.
 

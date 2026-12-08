@@ -145,13 +145,74 @@ export function findEngine() {
   return resolve(here, '..', '..', 'engine', 'review.py')
 }
 
-export function createLocalHost({ cards, out, engine = findEngine(), root = resolve(here, 'build'), run = runPython }) {
+function parseRoomsUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  try {
+    const u = new URL(raw.trim())
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    return u.origin + u.pathname.replace(/\/+$/, '')
+  } catch { return '' }
+}
+
+function escapeAttr(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+function normalizeRoom(r, includeEmptyAgents = false) {
+  if (!isObj(r)) return null
+  const room = {
+    id: String(r.id || ''),
+    name: String(r.name || ''),
+    app: String(r.app || ''),
+    computer: String(r.computer ?? r.computer_name ?? ''),
+    kind: r.kind === 'remote' ? 'remote' : 'local',
+    private: Boolean(r.private),
+    last_seen: r.last_seen ?? null,
+  }
+  if (Array.isArray(r.agents)) {
+    room.agents = r.agents.filter(isObj).map((a) => ({ id: String(a.id || ''), name: String(a.name || '') }))
+  } else if (includeEmptyAgents) {
+    room.agents = []
+  }
+  return room
+}
+
+export function createLocalHost({
+  cards, out, engine = findEngine(), root = resolve(here, 'build'), run = runPython,
+  roomsUrl = '', roomsCred = '', engineFetch = globalThis.fetch,
+}) {
   if (!cards || !out) throw new Error('createLocalHost needs cards and out')
+  const engineOrigin = parseRoomsUrl(roomsUrl)
   const review = (...rest) => run([engine, '--out', out, '--cards', cards, ...rest])
   const json = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body))
   const failed = (res, r) => {
     const msg = (r.stderr || r.stdout || 'review.py failed').trim().replace(/^review: /, '').split('\n').pop()
     json(res, /busy/.test(msg) ? 409 : 400, { error: msg })
+  }
+
+  async function callEngine(path, { method = 'GET', payload } = {}) {
+    if (!engineOrigin) throw Object.assign(new Error('Engine not configured'), { status: 503 })
+    const headers = {}
+    if (roomsCred) headers.authorization = 'Bearer ' + roomsCred
+    let bodyText
+    if (payload !== undefined) {
+      headers['content-type'] = 'application/json'
+      bodyText = JSON.stringify(payload)
+    }
+    let upstream
+    try {
+      upstream = await engineFetch(engineOrigin + path, { method, headers, body: bodyText })
+    } catch {
+      throw Object.assign(new Error('Your engine is not answering.'), { status: 502 })
+    }
+    let data = null
+    try { data = await upstream.json() } catch { /* non-JSON body */ }
+    if (!upstream.ok) {
+      const msg = (isObj(data) && typeof data.error === 'string' && data.error) || 'Engine request failed'
+      const status = upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+      throw Object.assign(new Error(msg), { status })
+    }
+    return data
   }
 
   async function body(req) {
@@ -171,6 +232,31 @@ export function createLocalHost({ cards, out, engine = findEngine(), root = reso
         ? await run([...args, 'show'])
         : await run([...args, 'change'], JSON.stringify(await body(req)))
       return r.code === 0 ? json(res, 200, JSON.parse(r.stdout)) : failed(res, r)
+    }
+    if (path === '/api/rooms' && m === 'GET') {
+      const listed = await callEngine('/antechamber/rooms')
+      let oldNames = []
+      try {
+        const legacy = await callEngine('/antechamber/rooms/old-names')
+        if (isObj(legacy) && Array.isArray(legacy.names)) oldNames = legacy.names.map(String)
+      } catch (e) {
+        if (e.status !== 404) throw e
+      }
+      const raw = isObj(listed) && Array.isArray(listed.rooms) ? listed.rooms : []
+      return json(res, 200, { rooms: raw.map((r) => normalizeRoom(r, true)).filter(Boolean), old_names: oldNames })
+    }
+    if (path === '/api/rooms/private' && m === 'POST') {
+      const b = await body(req)
+      if (typeof b.id !== 'string' || !b.id.trim() || typeof b.on !== 'boolean') {
+        return json(res, 400, { error: 'send { id, on }' })
+      }
+      const updated = await callEngine('/antechamber/rooms/private', { method: 'POST', payload: { id: b.id, on: b.on } })
+      return json(res, 200, normalizeRoom(updated, false) || { id: b.id, private: b.on })
+    }
+    if (path === '/api/rooms/old-names/clear' && m === 'POST') {
+      await body(req)
+      await callEngine('/antechamber/rooms/old-names/clear', { method: 'POST', payload: {} })
+      return json(res, 200, { names: [] })
     }
     if (path === '/api/people' && m === 'GET') return json(res, 200, { people: await loadPeople(cards, out) })
     if (path === '/api/suggestions' && m === 'GET') return json(res, 200, { suggestions: [...await loadSuggestions(out), ...await loadHeld(review)] })
@@ -242,7 +328,11 @@ export function createLocalHost({ cards, out, engine = findEngine(), root = reso
       const name = ['/', '/people', '/you'].includes(url.pathname) ? 'index.html' : url.pathname.slice(1)
       if (!['index.html', 'main.js', 'main.css'].includes(name)) { res.writeHead(404).end(); return }
       try {
-        const data = await readFile(resolve(root, name))
+        let data = await readFile(resolve(root, name))
+        if (name === 'index.html' && engineOrigin) {
+          const metaTag = `<meta name="rooms-page-url" content="${escapeAttr(engineOrigin + '/antechamber/rooms/page')}">`
+          data = Buffer.from(data.toString('utf8').replace('</head>', metaTag + '</head>'), 'utf8')
+        }
         res.writeHead(200, { 'content-type': TYPES[extname(name)], 'cache-control': 'no-store' }).end(data)
       } catch { res.writeHead(404).end('Not built yet: run make people-page') }
     } catch (e) {
@@ -255,10 +345,12 @@ function parseArgs(argv) {
   const o = {}
   for (let i = 0; i < argv.length; i += 2) {
     const k = argv[i]
-    if (!['--cards', '--out', '--port', '--engine'].includes(k) || argv[i + 1] === undefined) throw new Error('usage: node serve.mjs --cards CARDS_DIR --out OUT_DIR [--port 8788] [--engine review.py]')
+    if (!['--cards', '--out', '--port', '--engine', '--rooms-url'].includes(k) || argv[i + 1] === undefined) {
+      throw new Error('usage: node serve.mjs --cards CARDS_DIR --out OUT_DIR [--port 8788] [--engine review.py] [--rooms-url URL]')
+    }
     o[k.slice(2)] = argv[i + 1]
   }
-  if (!o.cards || !o.out) throw new Error('usage: node serve.mjs --cards CARDS_DIR --out OUT_DIR [--port 8788] [--engine review.py]')
+  if (!o.cards || !o.out) throw new Error('usage: node serve.mjs --cards CARDS_DIR --out OUT_DIR [--port 8788] [--engine review.py] [--rooms-url URL]')
   return o
 }
 
@@ -266,6 +358,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let o
   try { o = parseArgs(process.argv.slice(2)) } catch (e) { console.error(e.message); process.exit(2) }
   const port = Number(o.port || 8788)
-  createLocalHost({ cards: resolve(o.cards), out: resolve(o.out), ...(o.engine ? { engine: resolve(o.engine) } : {}) })
+  const roomsUrl = o['rooms-url'] || process.env.ANTECHAMBER_URL || ''
+  const roomsCred = process.env.ANTECHAMBER_OWNER_CREDENTIAL || ''
+  createLocalHost({ cards: resolve(o.cards), out: resolve(o.out), ...(o.engine ? { engine: resolve(o.engine) } : {}), roomsUrl, roomsCred })
     .listen(port, '127.0.0.1', () => console.log(`People page: http://127.0.0.1:${port}/  (cards: ${resolve(o.cards)}, found: ${resolve(o.out)})`))
 }

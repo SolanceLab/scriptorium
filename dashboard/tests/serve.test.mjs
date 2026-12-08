@@ -204,3 +204,98 @@ test('add a fact by hand: POST /api/facts goes through review.py add-fact', asyn
   assert.equal((await post({ person: 'alma' })).status, 400)
   assert.equal(calls.length, 0)
 })
+
+test('rooms: returns 503 when no engine URL is configured', async () => {
+  assert.equal((await api('/api/rooms')).status, 503)
+  const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+  assert.equal((await post('/api/rooms/private', { id: 'r1', on: true })).status, 503)
+  assert.equal((await post('/api/rooms/old-names/clear', {})).status, 503)
+})
+
+test('rooms: proxies /api/rooms* against the engine /antechamber/rooms owner routes with Bearer auth', async () => {
+  const seen = []
+  let oldNames = ['desktop', 'phone']
+  let priv = false
+  const engineFetch = async (url, init = {}) => {
+    const path = new URL(url).pathname
+    seen.push({ method: init.method || 'GET', path, auth: init.headers?.authorization, body: init.body })
+    if (path === '/antechamber/rooms' && (init.method || 'GET') === 'GET') {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          rooms: [{
+            id: 'r1', name: 'Claude Code · Desk Mac', app: 'Claude Code', kind: 'local',
+            computer_id: 'm1', computer_name: 'Desk Mac', private: priv, last_seen: '2026-12-07T17:52:00+07:00',
+            agents: [{ id: 'agt-1', name: 'Wren', origin: 'owner' }],
+          }],
+        }),
+      }
+    }
+    if (path === '/antechamber/rooms/old-names' && (init.method || 'GET') === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ names: oldNames }) }
+    }
+    if (path === '/antechamber/rooms/private' && init.method === 'POST') {
+      const b = JSON.parse(init.body)
+      priv = b.on
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          id: b.id, name: 'Claude Code · Desk Mac', app: 'Claude Code', kind: 'local',
+          computer_name: 'Desk Mac', private: priv, last_seen: '2026-12-07T17:52:00+07:00',
+        }),
+      }
+    }
+    if (path === '/antechamber/rooms/old-names/clear' && init.method === 'POST') {
+      oldNames = []
+      return { ok: true, status: 200, json: async () => ({ names: [] }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not found' }) }
+  }
+  writeFileSync(join(dir, 'index.html'), '<html><head><title>You</title></head><body></body></html>')
+  const srv = createLocalHost({
+    cards, out, engine: '/engine/review.py', root: dir, run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+    roomsUrl: 'http://127.0.0.1:8765/', roomsCred: 'owner-secret', engineFetch,
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const u = 'http://127.0.0.1:' + srv.address().port
+  try {
+    const html = await (await fetch(u + '/you')).text()
+    assert.ok(html.includes('<meta name="rooms-page-url" content="http://127.0.0.1:8765/antechamber/rooms/page">'))
+
+    const listed = await (await fetch(u + '/api/rooms')).json()
+    assert.deepEqual(listed, {
+      rooms: [{
+        id: 'r1', name: 'Claude Code · Desk Mac', app: 'Claude Code', computer: 'Desk Mac',
+        kind: 'local', private: false, last_seen: '2026-12-07T17:52:00+07:00',
+        agents: [{ id: 'agt-1', name: 'Wren' }],
+      }],
+      old_names: ['desktop', 'phone'],
+    })
+
+    const updated = await (await fetch(u + '/api/rooms/private', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'r1', on: true }),
+    })).json()
+    assert.equal(updated.id, 'r1')
+    assert.equal(updated.private, true)
+    assert.equal(updated.computer, 'Desk Mac')
+
+    const bad = await fetch(u + '/api/rooms/private', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: '', on: 'yes' }),
+    })
+    assert.equal(bad.status, 400)
+
+    const cleared = await (await fetch(u + '/api/rooms/old-names/clear', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    })).json()
+    assert.deepEqual(cleared, { names: [] })
+    assert.deepEqual((await (await fetch(u + '/api/rooms')).json()).old_names, [])
+
+    assert.ok(seen.every((c) => c.auth === 'Bearer owner-secret'))
+    assert.deepEqual(seen.map((c) => `${c.method} ${c.path}`).slice(0, 4), [
+      'GET /antechamber/rooms',
+      'GET /antechamber/rooms/old-names',
+      'POST /antechamber/rooms/private',
+      'POST /antechamber/rooms/old-names/clear',
+    ])
+  } finally { srv.close() }
+})

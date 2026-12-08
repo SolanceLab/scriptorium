@@ -1,9 +1,16 @@
 // Scriptorium — Copyright (c) 2026 House of Solance. PolyForm Noncommercial 1.0.0. Required Notice: Copyright (c) 2026 House of Solance (https://github.com/SolanceLab)
-let adapter
+import { checkYouHost } from './host.js'
+
+let current = null
 
 export function useYouAdapter() {
-  if (!adapter) throw new Error('Set up the You module before rendering it.')
-  return adapter
+  if (!current) throw new Error('Set up the You module before rendering it.')
+  return current.adapter
+}
+
+export function useYouHost() {
+  if (!current) throw new Error('Set up the You module before rendering it.')
+  return current
 }
 
 export default {
@@ -14,9 +21,6 @@ export default {
   routes: [{ path: 'you', load: () => import('./pages/You.jsx') }],
   defaultEnabled: true,
   setup(host) {
-    if (typeof host?.adapter?.readNotebook !== 'function' || typeof host.adapter.changeNotebook !== 'function') {
-      throw new Error('The You adapter needs readNotebook and changeNotebook.')
-    }
-    adapter = host.adapter
+    current = checkYouHost(host)
   },
 }

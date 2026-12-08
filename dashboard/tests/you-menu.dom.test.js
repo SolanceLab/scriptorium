@@ -91,22 +91,14 @@ it('switches a fact through set_private and links its chat', async () => {
   }
 })
 
-it('renders Allowed rooms and saves allowed_channels', async () => {
-  const changeNotebook = vi.fn(async patch => ({
-    ...notebook,
-    allowed_channels: patch.channels,
-  }))
-  const { el, unmount } = await show(changeNotebook)
+it('shows the plain engine message when the host has no listRooms', async () => {
+  const { el, unmount } = await show()
   try {
-    expect(el.textContent).toContain('Allowed rooms')
-    const box = [...el.querySelectorAll('label')].find(l => l.textContent.includes('Allowed rooms')).querySelector('textarea')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'desktop\nstudy\ndesktop')
-      box.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const btn = [...el.querySelectorAll('button')].find(b => b.textContent === 'Save rooms')
-    await act(async () => { btn.click() })
-    expect(changeNotebook).toHaveBeenCalledWith({ op: 'set_allowed_channels', channels: ['desktop', 'study'] })
+    const panel = el.querySelector('section[aria-labelledby="allowed-rooms"]')
+    expect(panel.textContent).toContain('Allowed rooms')
+    expect(panel.textContent).toContain('Rooms are managed by the engine')
+    expect(panel.querySelector('textarea')).toBeNull()
+    expect(panel.querySelector('input[type="checkbox"]')).toBeNull()
   } finally {
     await unmount()
     el.remove()

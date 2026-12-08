@@ -36,6 +36,34 @@ const METHODS = ['listPeople', 'createPerson', 'updatePerson', 'deletePerson', '
 // Optional: the Private switches on a card. See HOST.md.
 export const PRIVACY_METHODS = ['setFactPrivate', 'setPersonPrivate']
 
+// Optional: the Allowed rooms grid on the You page (all three or none). See HOST.md.
+export const ROOM_METHODS = ['listRooms', 'setRoomPrivate', 'clearOldNames']
+
+/** Checks the optional rooms methods on a You (or shared) adapter. */
+export function checkRoomsAdapter(adapter) {
+  if (!adapter || typeof adapter !== 'object') return
+  const present = ROOM_METHODS.filter((m) => typeof adapter[m] === 'function')
+  if (present.length > 0 && present.length < ROOM_METHODS.length) {
+    const missing = ROOM_METHODS.filter((m) => !present.includes(m))
+    throw new Error('Rooms adapter is missing: ' + missing.join(', '))
+  }
+  if (adapter.roomsPageUrl !== undefined && typeof adapter.roomsPageUrl !== 'string') {
+    throw new Error('Rooms adapter roomsPageUrl must be a string.')
+  }
+}
+
+/** Checks a You module host ({ adapter, roomsPageUrl? }). */
+export function checkYouHost(host) {
+  if (typeof host?.adapter?.readNotebook !== 'function' || typeof host.adapter.changeNotebook !== 'function') {
+    throw new Error('The You adapter needs readNotebook and changeNotebook.')
+  }
+  checkRoomsAdapter(host.adapter)
+  if (host.roomsPageUrl !== undefined && typeof host.roomsPageUrl !== 'string') {
+    throw new Error('You host roomsPageUrl must be a string.')
+  }
+  return host
+}
+
 let current = null
 
 /** @param {{adapter: PeopleAdapter, labels?: Object, capabilities?: {editCards?: boolean, links?: boolean}}} host */
@@ -48,6 +76,7 @@ export function setHost(host) {
   // The privacy pair is optional (a host without it shows no Private switches), but one without the other is a mistake.
   const privacy = PRIVACY_METHODS.filter((m) => typeof host.adapter[m] === 'function')
   if (privacy.length === 1) throw new Error('People adapter is missing: ' + PRIVACY_METHODS.find((m) => !privacy.includes(m)))
+  checkRoomsAdapter(host.adapter)
   // capabilities is optional; a host that omits it (or a key) gets everything on.
   current = { ...host, labels: { ...DEFAULT_LABELS, ...(host.labels || {}) }, capabilities: { ...DEFAULT_CAPABILITIES, ...(host.capabilities || {}) } }
   return current
