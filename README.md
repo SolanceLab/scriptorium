@@ -148,7 +148,12 @@ The nightly roster, the People page and running the writers directly: [docs/rost
 
 ## People page
 
-Your people, one card each, in your browser. What the nightly run found waits under Suggestions: a value for a card's field, or a fact it could not prove by itself and set aside for you to review, with the reason and the words it came from. Accept puts it on the card; Dismiss drops it; either way it does not come back. Start it with `make people-page CARDS=people OUT=found` (it answers only on this computer).
+Your people, one card each, in your browser. What the nightly run found waits under Suggestions: a value for a card's field, or a fact it could not prove by itself and set aside for you to review, with the reason and the words it came from. Accept puts it on the card; Dismiss drops it; either way it does not come back. The You page beside it holds your own facts and which rooms may see the private ones.
+
+There are two ways to use these pages:
+
+- **You don't have a web app of your own.** Run `make people-page CARDS=people OUT=found`. It starts a small ready-made app that answers only on this computer and refuses other websites, so it is safe to use as it comes. Don't expose it to the internet or put it behind a tunnel.
+- **You already have a web app.** Mount the pages inside it instead: [dashboard/HOST.md](dashboard/HOST.md) says how. Your app is then the lock: its login decides who reaches the pages, and the pages carry no login of their own. Keep them behind that login.
 
 <p align="center"><img src="docs/people-page.png" width="800" alt="The People page. Under Suggestions, for a person named Alma: a place, Lisbon, from the words 'Alma moved to Lisbon'; and a fact set aside to review, 'Used to live in Porto', with the reason (the sentence is in the past) and the words it came from. Each has an Accept and a Dismiss button."></p>
 

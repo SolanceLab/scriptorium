@@ -47,6 +47,8 @@ with the owner credential) and redirects to
 
 The People page is a dashboard module of the Scriptorium room. The host supplies login, look and the connection.
 
+**Security is the host's.** The pages have no login and no access check of their own: they show whatever your adapter returns to whoever can open them. Put them behind your app's login, and keep the owner credential your adapter uses on your server, never in the browser. The example host is the safe default for people without an app; it answers only on this computer.
+
 ```js
 import manifest from '<module>/dashboard/manifest.js'
 manifest.setup({ adapter, labels, capabilities })   // once, before the page renders
