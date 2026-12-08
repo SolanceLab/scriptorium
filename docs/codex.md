@@ -1,28 +1,22 @@
 # Use Scriptorium in Codex
 
-Scriptorium installs in Codex too, from the SolanceLab store:
+Scriptorium installs in Codex from the SolanceLab store:
 
 ```
 codex plugin marketplace add SolanceLab/plugins
 codex plugin add scriptorium@solancelab
 ```
 
-Use two terminals. In the first, start the server. The prompt keeps each key out of your shell history:
+Then run once in a terminal the `connect` command the plugin prints, passing this plugin's `engine-bundle` folder:
 
-```
-read -rs SCRIPTORIUM_MCP_KEY && export SCRIPTORIUM_MCP_KEY
-python3 mcp/server.py --root ~/scriptorium
-```
-
-With several agents, set up the keys first as described in [Agents](agents.md).
-
-In the server terminal, set every key the setup printed. In the Codex terminal, type the key for the agent this Codex speaks as. Codex always reads it from `SCRIPTORIUM_MCP_KEY` in its own terminal, even when the server holds it under another name such as `SCRIPTORIUM_AGENT_KEY_2`. With one agent and no setup, it is the same key in both terminals.
-
-```
-read -rs SCRIPTORIUM_MCP_KEY && export SCRIPTORIUM_MCP_KEY
-codex
+```bash
+uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber connect codex --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
 ```
 
-On a key shared by several agents, the entry tools need an `agent` argument; the model gives its own name.
+`connect` installs the Scriptorium add-on into your one local Antechamber engine (starting it if none is running yet) and stores Codex's room key in your OS keychain. You never start a server or paste a key. If you already connected Antechamber in Codex, Scriptorium shares that key.
 
-The plugin's connection entry points at `http://127.0.0.1:8795/mcp` and takes the key from `SCRIPTORIUM_MCP_KEY`; the plugin never stores the key. If you changed the port, edit `codex.mcp.json` in your Codex plugin folder. Codex asks before the first tool call; the two tools are the ones in the README's Tools table.
+The plugin's `codex.mcp.json` runs `antechamber-mcp --route scriptorium` with `ANTECHAMBER_APP=codex` and passes `CODEX_HOME` and `ANTECHAMBER_AGENT` through.
+
+**Upgrading from an older standalone install:** your existing notes and journal folder stay where they are. `connect` carries its root from your earlier config (or `SCRIPTORIUM_ROOT`, defaulting to `~/scriptorium`).
+
+Running Scriptorium without Antechamber is a separate path: [mcp/README.md](../mcp/README.md).

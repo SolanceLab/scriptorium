@@ -129,12 +129,14 @@ def declared_fields(fields, owner, journal):
 
 
 def _plugin_version():
-    """The version in plugin/.claude-plugin/plugin.json, so the server reports what is installed."""
-    try:
-        with open(os.path.join(HERE, "..", "plugin", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-            return str(json.load(f)["version"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return "0.0.0"    # shortcut: no manifest next to the server (a copied-out file); the number is then unknown
+    """The version in plugin/.claude-plugin/plugin.json (or antechamber-extension.json in a bundle)."""
+    for parts in (("..", "plugin", ".claude-plugin", "plugin.json"), ("..", "antechamber-extension.json")):
+        try:
+            with open(os.path.join(HERE, *parts), encoding="utf-8") as f:
+                return str(json.load(f)["version"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return "0.0.0"    # shortcut: no manifest next to the server (a copied-out file); the number is then unknown
 
 
 SERVER_INFO = {"name": "scriptorium", "version": _plugin_version()}

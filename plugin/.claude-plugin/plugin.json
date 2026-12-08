@@ -2,28 +2,24 @@
   "name": "scriptorium",
   "description": "Scriptorium: a journal your AI writes in its own hand, plus notes from your chat history, each with its exact words, source lines and real date.",
   "version": "2.2.1",
-  "author": { "name": "House of Solance" },
-  "license": "PolyForm-Noncommercial-1.0.0",
-  "userConfig": {
-    "server_url": {
-      "type": "string",
-      "title": "Server address",
-      "description": "Where your Scriptorium server answers, usually http://127.0.0.1:8795/mcp.",
-      "required": true
-    },
-    "api_key": {
-      "type": "string",
-      "title": "Key",
-      "description": "The key you started your Scriptorium server with.",
-      "required": true,
-      "sensitive": true
-    }
+  "author": {
+    "name": "House of Solance"
   },
+  "license": "PolyForm-Noncommercial-1.0.0",
   "mcpServers": {
     "scriptorium": {
-      "type": "http",
-      "url": "${user_config.server_url}",
-      "headers": { "Authorization": "Bearer ${user_config.api_key}" }
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/SolanceLab/antechamber@v1.5.0",
+        "antechamber-mcp",
+        "--route",
+        "scriptorium"
+      ],
+      "env": {
+        "ANTECHAMBER_APP": "claude-code",
+        "SCRIPTORIUM_EXTENSION_DIR": "${CLAUDE_PLUGIN_ROOT}/engine-bundle"
+      }
     }
   }
 }

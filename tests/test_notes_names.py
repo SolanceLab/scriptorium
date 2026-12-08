@@ -452,7 +452,8 @@ RETIRED_WORDS = re.compile(r"(?i)\b(?:pen|hand)\b")    # journal is the right wo
 ANTECHAMBER_URL = "https://github.com/SolanceLab/antechamber"
 FILES = ["README.md", "engine/README.md", "docs/how-it-works.md", "docs/how-it-works.svg", "docs/limits.md",
          "CONTRACT.md", "plugin/skills/scriptorium/SKILL.md", "plugin/skills/journal-writing/SKILL.md",
-         "plugin/.claude-plugin/plugin.json", "plugin/.codex-plugin/plugin.json", ".claude-plugin/marketplace.json"]
+         "plugin/.claude-plugin/plugin.json", "plugin/.codex-plugin/plugin.json",
+         "plugin/.antigravity-plugin/plugin.json", ".claude-plugin/marketplace.json"]
 FALLBACK = ("If the server's tool list has no `write_notes`, the server is older than this skill: call "
             "`write_memories` with the same arguments; it writes the same files.")
 OLD_WORD = re.compile(r"(?i)\bmemor(?:y|ies)\b")
@@ -579,11 +580,10 @@ class WordsSayNotes(unittest.TestCase):
     def test_key_rules_match_the_server(self):
         readme = text_of("README.md")
         for stale in ("Each key belongs to one writer", "reads and writes only its own pen",
-                      "With a single agent and no setup"):
+                      "With a single agent and no setup", "SCRIPTORIUM_MCP_KEY", "SCRIPTORIUM_AGENTS",
+                      "python3 mcp/server.py", "8795"):
             self.assertNotIn(stale, readme)
-        for line in ("A key grants write access to every agent it is bound to",
-                     "a key bound to no agent grants access to extraction tools only",
-                     "docs/agents.md", "SCRIPTORIUM_AGENTS"):
+        for line in ("--plugin scriptorium", "--extension-dir", "OS keychain", "mcp/README.md"):
             self.assertIn(line, readme)
 
     def test_documented_binding_opens_the_pen_for_one_agent(self):
@@ -598,15 +598,20 @@ class WordsSayNotes(unittest.TestCase):
     def test_quick_start_block_parses_in_bash_and_zsh(self):
         readme = text_of("README.md")
         start = readme.index("## Quick start")
-        block = re.search(r"```bash\n(git clone .*?)```", readme[start:], re.S).group(1)
-        for line in ('mkdir -p "$HOME/scriptorium"', "read -rs SCRIPTORIUM_MCP_KEY && export SCRIPTORIUM_MCP_KEY"):
-            self.assertIn(line, block)
-        self.assertIn("SCRIPTORIUM_AGENTS='{\"SCRIPTORIUM_MCP_KEY\":", block)
+        end = readme.index("\n## ", start + 1)
+        blocks = re.findall(r"```bash\n(.*?)```", readme[start:end], re.S)
+        self.assertTrue(blocks, "expected bash blocks in Quick start")
+        joined = "\n".join(blocks)
+        self.assertIn("antechamber connect claude-code --plugin scriptorium --extension-dir", joined)
+        self.assertNotIn("mcp/server.py", joined)
+        self.assertNotIn("SCRIPTORIUM_MCP_KEY", joined)
         shells = [s for s in ("bash", "zsh") if shutil.which(s)]
         self.assertTrue(shells, "no bash or zsh to parse the block with")
+        # Replace the <plugin-folder> placeholder with a path so the shell parser checks the syntax cleanly.
+        script = joined.replace("<plugin-folder>", "/path/to/plugin")
         for sh in shells:
             with self.subTest(shell=sh):
-                proc = subprocess.run([sh, "-n"], input=block, capture_output=True, text=True)
+                proc = subprocess.run([sh, "-n"], input=script, capture_output=True, text=True)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_entry_store_claims_match_the_code(self):

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "scriptorium": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "if [ -n \"${PLUGIN_ROOT:-}\" ] && [ -d \"${PLUGIN_ROOT%/}/engine-bundle\" ]; then SCRIPTORIUM_EXTENSION_DIR=\"${PLUGIN_ROOT%/}/engine-bundle\"; export SCRIPTORIUM_EXTENSION_DIR; fi; exec uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber-mcp --route scriptorium"
+      ],
+      "env": {
+        "ANTECHAMBER_APP": "antigravity"
+      }
+    }
+  }
+}

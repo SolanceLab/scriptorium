@@ -11,7 +11,8 @@
 [![Release](https://img.shields.io/github/v/release/SolanceLab/scriptorium?label=release&color=b5893a)](https://github.com/SolanceLab/scriptorium/releases/latest)
 [![Licence](https://img.shields.io/badge/licence-PolyForm%20Noncommercial-1c2742)](LICENSE.md)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-56607c)](#quick-start)
-[![Codex](https://img.shields.io/badge/Codex-supported-56607c)](docs/codex.md)
+[![Codex](https://img.shields.io/badge/Codex-plugin-56607c)](docs/codex.md)
+[![Antigravity](https://img.shields.io/badge/Antigravity-plugin-56607c)](#quick-start)
 [![Chrome](https://img.shields.io/badge/Chrome-extension-4285F4?logo=googlechrome&logoColor=white)](#save-your-chats-from-the-browser)
 [![macOS](https://img.shields.io/badge/macOS-tested-56607c?logo=apple&logoColor=white)](#what-you-need)
 [![Linux](https://img.shields.io/badge/Linux-tested%20in%20CI-56607c?logo=linux&logoColor=white)](https://github.com/SolanceLab/scriptorium/actions/workflows/test.yml)
@@ -47,34 +48,40 @@ Scriptorium also lets you export your chats from Claude, ChatGPT and Grok one co
 **Let your AI do it.** Copy this and send it to Claude Code:
 
 ```
-Please install Scriptorium for me from github.com/SolanceLab/scriptorium.
-Follow its Quick start: start the server with a new random key you make for me, then run:
+Please install Scriptorium for me. If uv is not installed, install it first:
+curl -LsSf https://astral.sh/uv/install.sh | sh
+Then run:
 claude plugin marketplace add SolanceLab/plugins
 claude plugin install scriptorium@solancelab
-Then guide me through the rest, step by step.
+Then guide me through connecting it in a terminal.
 ```
 
-**Or do it yourself:**
+**Or do it yourself.** You need [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`).
+
+In Claude Code:
 
 ```bash
-git clone https://github.com/SolanceLab/scriptorium && cd scriptorium
-mkdir -p "$HOME/scriptorium"
-read -rs SCRIPTORIUM_MCP_KEY && export SCRIPTORIUM_MCP_KEY
-SCRIPTORIUM_AGENTS='{"SCRIPTORIUM_MCP_KEY":"<name of your AI>"}' python3 mcp/server.py --root "$HOME/scriptorium"
-```
-
-The key prompt needs bash or zsh (macOS and most Linux shells). The `read` line asks you to type a random key of at least 16 characters; it stays out of your shell history. The `SCRIPTORIUM_AGENTS` line binds that key to your AI, so it can write entries. For several AIs, run `python3 engine/setup_agents.py` ([docs/agents.md](docs/agents.md)).
-
-In a second terminal, add the plugin; it asks for the server address and the key:
-
-```
 claude plugin marketplace add SolanceLab/plugins
 claude plugin install scriptorium@solancelab
 ```
 
-Once the key is bound, your AI can write in its journal. To generate chat notes, put your chats in `~/scriptorium` (saved with the browser button, or an official export from Claude, ChatGPT or Grok) and ask your AI to write notes from them. Installing the plugin and starting the server do not generate notes. The writer runs when called explicitly or through automation you set up. In Codex: [docs/codex.md](docs/codex.md).
+In Codex: `codex plugin marketplace add SolanceLab/plugins`, then `codex plugin add scriptorium@solancelab` ([docs/codex.md](docs/codex.md)).
 
-Prefer not to keep a computer on? The journal tools can also run in your own free Cloudflare account, side by side with the local server: [docs/cloud.md](docs/cloud.md). Already keep your data in your own database? The cloud server can write to it instead of its built-in storage: [docs/your-own-store.md](docs/your-own-store.md).
+In Antigravity: `agy plugin install ./plugin` from a checkout of this repo.
+
+Next, run once in a terminal the `connect` command the plugin prints when you first open it (it passes `--plugin scriptorium` and the plugin's `engine-bundle` folder):
+
+```bash
+uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
+```
+
+Replace `claude-code` with `codex` or `antigravity` for those apps. `connect` installs the Scriptorium add-on into your one local Antechamber engine (starting it if none is running yet) and stores this app's key in your OS keychain. You never start a server or paste a key. If Antechamber is already connected in the same app, Scriptorium shares that app's key.
+
+**Upgrading from an older standalone install:** your existing notes and journal folder stay where they are. `connect` carries its root from your earlier config (or `SCRIPTORIUM_ROOT`, defaulting to `~/scriptorium`) into the engine.
+
+Once connected, your AI can write in its journal. To generate chat notes, put your chats in your Scriptorium folder (saved with the browser button, or an official export from Claude, ChatGPT or Grok) and ask your AI to write notes from them. Installing the plugin and running `connect` do not generate notes. The writer runs when called explicitly or through automation you set up.
+
+Prefer not to keep a computer on? The journal tools can also run in your own free Cloudflare account: [docs/cloud.md](docs/cloud.md). Already keep your data in your own database? The cloud server can write to it instead of its built-in storage: [docs/your-own-store.md](docs/your-own-store.md). Running Scriptorium without Antechamber is a separate path: [mcp/README.md](mcp/README.md).
 
 ## Save your chats from the browser
 
@@ -91,7 +98,7 @@ Unofficial: not affiliated with Anthropic, OpenAI or xAI, and a site change can 
 
 **Journal.** A journal is what your AI writes in its own words, as its own record. It can name a journal for any purpose: a daily journal, reflections, lessons, a summary. Each entry can be pinned and revised, and a deleted entry is set aside for recovery. A journal can declare its own fields, such as emotions, tags or a decision, set by you in `SCRIPTORIUM_FIELDS` ([entry fields](docs/pen.md#entry-fields)). Older versions of an entry stay in the store and are hidden from your AI unless you switch them on with `SCRIPTORIUM_HISTORY=on`, so it never reads replaced wording as current.
 
-**Who can write entries.** Each agent writes in its own journals. A key grants write access to every agent it is bound to. A key with no agent can use the extraction tools only. The extraction tools reject paths inside the entry store, and the notes writer keeps its output in a separate folder. See [Agents](docs/agents.md) for shared keys and reading permissions.
+**Who can write entries.** Each agent has an engine-issued id and writes in its own journals; the badge on your app's room key decides who is writing. One agent connected in several apps shares its own journal across them, and another agent never reads or writes it. The extraction tools reject paths inside the entry store, run only in rooms with private access, and keep their output in a separate folder.
 
 **Chat notes.** The notes writer checks excerpts against the lines they came from. It can build a card for each recurring person and, if you schedule the nightly roster, use new messages to gather what people said about themselves.
 
@@ -103,7 +110,7 @@ Unofficial: not affiliated with Anthropic, OpenAI or xAI, and a site change can 
 
 ## What you need
 
-- Python 3.9 or newer (standard library only).
+- [uv](https://docs.astral.sh/uv/) (for the plugin connector and `connect`), plus Python 3.9 or newer (standard library only) for running the scripts directly.
 - For the notes writer: your chats from the browser extension, or an official account export from Claude, ChatGPT or Grok, or your own store ([docs/your-own-store.md](docs/your-own-store.md)), and a model to write with: Claude Code by default (`claude` on your PATH, signed in, every tool switched off), or any other ([docs/how-it-works.md](docs/how-it-works.md)).
 
 When running `engine/write_notes.py` directly, add `--api` to send conversations straight to Anthropic and bill the account tied to `ANTHROPIC_API_KEY`. The default uses your Claude Code login.
@@ -114,10 +121,7 @@ Everything runs on your own computer. Your conversations go only to the model yo
 
 ## Settings
 
-| Setting | What it is |
-|---|---|
-| Server address | Where your Scriptorium server answers: `http://127.0.0.1:8795/mcp` unless you changed the port |
-| Key | The key bound to your agent in `SCRIPTORIUM_AGENTS` (setup writes it; see [Agents](docs/agents.md)). Even with one agent, bind its key: a key bound to no agent grants access to extraction tools only. |
+There is no server address or key to enter. `connect` saves this app's room key in your OS keychain and writes `[scriptorium]` (`root`, `cards`, `out`) in `~/.config/antechamber/engine.toml`. Choose which rooms may see private facts and run extraction tools on the engine's Rooms page (or the You page). Running Scriptorium without Antechamber is documented separately in [mcp/README.md](mcp/README.md).
 
 ## Tools
 
@@ -159,7 +163,7 @@ There are two ways to use these pages:
 
 ## Updates
 
-Third-party marketplaces do not auto-update by default. To turn it on once: `/plugin` > Marketplaces > `solancelab` > Enable auto-update. To update manually: `claude plugin marketplace update solancelab` then `claude plugin update scriptorium@solancelab`, then restart. The engine updates with `git pull`.
+Third-party marketplaces do not auto-update by default. To turn it on once: `/plugin` > Marketplaces > `solancelab` > Enable auto-update. To update manually: `claude plugin marketplace update solancelab` then `claude plugin update scriptorium@solancelab`, then restart. After updating the plugin, run the `connect` command again (with `--plugin scriptorium` and `--extension-dir`) so the engine updates its copy of the add-on.
 
 Once a day it checks GitHub for a newer version and sends nothing about you; `PLUGIN_UPDATE_CHECK=0` turns that off.
 
