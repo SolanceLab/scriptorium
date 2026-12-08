@@ -335,6 +335,14 @@ test('rooms: GET /rooms mints a one-time page token and redirects to the fragmen
     assert.ok(!html.includes('owner-secret'))
     assert.equal(seen.length, 0)
 
+    for (const h of [{ 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' },
+                     { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate' },
+                     { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'iframe' },
+                     { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' }]) {
+      const refused = await fetch(u + '/rooms', { redirect: 'manual', headers: h })
+      assert.equal(refused.status, 403)
+      assert.equal(refused.headers.get('location'), null)
+    }
     const redir = await fetch(u + '/rooms', { redirect: 'manual' })
     assert.equal(redir.status, 302)
     assert.equal(redir.headers.get('location'), 'http://127.0.0.1:8765/antechamber/rooms/page#t=one-time-tok-99')

@@ -337,6 +337,14 @@ export function createLocalHost({
           res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Loopback only')
           return
         }
+        // A browser says where a navigation came from: only the dashboard itself or a typed address may mint a page
+        // token, never another site's link, image or frame (clients that send no such header, like curl, are local).
+        const site = req.headers['sec-fetch-site'], dest = req.headers['sec-fetch-dest']
+        if (['cross-site', 'same-site'].includes(site) || ['iframe', 'frame', 'image', 'embed', 'object', 'script', 'style'].includes(dest)) {
+          res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store',
+            'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" }).end('Open Rooms from the dashboard')
+          return
+        }
         if (!engineOrigin) {
           res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Engine not configured')
           return
