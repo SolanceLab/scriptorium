@@ -7,13 +7,18 @@ const NO_EDIT = 'Editing cards happens in your card files in this version'
 
 export const LOCAL_CAPABILITIES = { editCards: false, links: false }
 
-export function createLocalFilesAdapter({ baseUrl = '/api', fetchImpl, roomsPageUrl } = {}) {
+export function createLocalFilesAdapter({ baseUrl = '/api', fetchImpl, rooms, roomsPageUrl } = {}) {
   const f = (...a) => (fetchImpl || globalThis.fetch)(...a)
   async function call(path, init) {
     const res = await f(baseUrl + path, init)
     let data = null
     try { data = await res.json() } catch { /* no body */ }
-    if (!res.ok) throw new Error((data && data.error) || 'Request failed (' + res.status + ')')
+    if (!res.ok) {
+      const err = new Error((data && data.error) || 'Request failed (' + res.status + ')')
+      err.status = res.status
+      if (data && typeof data.code === 'string') err.code = data.code
+      throw err
+    }
     return data
   }
   const send = (method, path, body) => call(path, {
@@ -29,9 +34,6 @@ export function createLocalFilesAdapter({ baseUrl = '/api', fetchImpl, roomsPage
   const adapter = {
     readNotebook: () => call('/you'),
     changeNotebook: (patch) => send('PATCH', '/you', patch),
-    listRooms: () => call('/rooms'),
-    setRoomPrivate: (id, on) => send('POST', '/rooms/private', { id, on: Boolean(on) }),
-    clearOldNames: () => send('POST', '/rooms/old-names/clear', {}),
     listPeople: () => call('/people'),
     createPerson: refuse,
     updatePerson: refuse,
@@ -53,6 +55,12 @@ export function createLocalFilesAdapter({ baseUrl = '/api', fetchImpl, roomsPage
     setPersonPrivate: (personId, value) => send('PATCH', '/people/' + encodeURIComponent(personId) + '/private', { private: value }),
     removeFact: (id) => { const [k, n] = splitId(id); return send('PATCH', '/facts/' + encodeURIComponent(k) + '/' + encodeURIComponent(n), { remove: true, ...rev(id) }) },
   }
-  if (roomsPageUrl !== undefined) adapter.roomsPageUrl = roomsPageUrl
+  const hasRooms = rooms === undefined ? Boolean(roomsPageUrl) : Boolean(rooms)
+  if (hasRooms) {
+    adapter.listRooms = () => call('/rooms')
+    adapter.setRoomPrivate = (id, on) => send('POST', '/rooms/private', { id, on: Boolean(on) })
+    adapter.clearOldNames = () => send('POST', '/rooms/old-names/clear', {})
+    if (roomsPageUrl !== undefined) adapter.roomsPageUrl = roomsPageUrl
+  }
   return adapter
 }

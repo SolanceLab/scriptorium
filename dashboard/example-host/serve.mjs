@@ -29,6 +29,16 @@ export function isLocalOrigin(origin) {
   try { const u = new URL(origin); return u.protocol === 'http:' && LOCAL_NAMES.has(u.hostname) } catch { return false }
 }
 
+export function isLoopbackAddress(addr) {
+  if (typeof addr !== 'string' || !addr) return false
+  const a = addr.toLowerCase()
+  if (a === '::1') return true
+  const v4 = a.startsWith('::ffff:') ? a.slice(7) : a
+  const parts = v4.split('.')
+  if (parts.length !== 4 || parts[0] !== '127') return false
+  return parts.every((p) => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255)
+}
+
 /** True when the Origin's host:port is exactly the Host the request arrived on. */
 export function sameAuthority(origin, host) {
   try { return new URL(origin).host === String(host || '') } catch { return false }
@@ -154,10 +164,6 @@ function parseRoomsUrl(raw) {
   } catch { return '' }
 }
 
-function escapeAttr(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-}
-
 function normalizeRoom(r, includeEmptyAgents = false) {
   if (!isObj(r)) return null
   const room = {
@@ -202,8 +208,9 @@ export function createLocalHost({
     let upstream
     try {
       upstream = await engineFetch(engineOrigin + path, { method, headers, body: bodyText })
-    } catch {
-      throw Object.assign(new Error('Your engine is not answering.'), { status: 502 })
+    } catch (err) {
+      const timedOut = !!(err && (err.name === 'AbortError' || err.name === 'TimeoutError' || err.code === 'ETIMEDOUT' || err.cause?.code === 'ETIMEDOUT'))
+      throw Object.assign(new Error('Your engine is not answering.'), { status: timedOut ? 504 : 502, code: 'engine_unreachable' })
     }
     let data = null
     try { data = await upstream.json() } catch { /* non-JSON body */ }
@@ -325,18 +332,54 @@ export function createLocalHost({
     try {
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
       if (req.method !== 'GET') { res.writeHead(405).end(); return }
+      if (url.pathname === '/rooms') {
+        if (!isLoopbackAddress(req.socket?.remoteAddress) || req.headers['x-forwarded-for'] || req.headers.forwarded) {
+          res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Loopback only')
+          return
+        }
+        if (!engineOrigin) {
+          res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Engine not configured')
+          return
+        }
+        let minted
+        try {
+          minted = await callEngine('/antechamber/rooms/page/token', { method: 'POST', payload: {} })
+        } catch (e) {
+          const status = e.status || 502
+          const msg = (status === 401 || status === 403)
+            ? 'The dashboard has no owner credential for your engine; start it with ANTECHAMBER_OWNER_CREDENTIAL set.'
+            : (e.status ? e.message : 'Your engine is not answering.')
+          res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(msg)
+          return
+        }
+        const token = isObj(minted) && typeof minted.token === 'string' ? minted.token.trim() : ''
+        if (!token) {
+          res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Engine did not return a page token.')
+          return
+        }
+        res.writeHead(302, {
+          location: engineOrigin + '/antechamber/rooms/page#t=' + encodeURIComponent(token),
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+        }).end()
+        return
+      }
       const name = ['/', '/people', '/you'].includes(url.pathname) ? 'index.html' : url.pathname.slice(1)
       if (!['index.html', 'main.js', 'main.css'].includes(name)) { res.writeHead(404).end(); return }
       try {
         let data = await readFile(resolve(root, name))
         if (name === 'index.html' && engineOrigin) {
-          const metaTag = `<meta name="rooms-page-url" content="${escapeAttr(engineOrigin + '/antechamber/rooms/page')}">`
+          const metaTag = '<meta name="rooms-page-url" content="/rooms">'
           data = Buffer.from(data.toString('utf8').replace('</head>', metaTag + '</head>'), 'utf8')
         }
         res.writeHead(200, { 'content-type': TYPES[extname(name)], 'cache-control': 'no-store' }).end(data)
       } catch { res.writeHead(404).end('Not built yet: run make people-page') }
     } catch (e) {
-      if (!res.headersSent) json(res, e.status || 500, { error: e.status ? e.message : 'server error' })
+      if (!res.headersSent) {
+        const payload = { error: e.status ? e.message : 'server error' }
+        if (e.code) payload.code = e.code
+        json(res, e.status || 500, payload)
+      }
     }
   })
 }

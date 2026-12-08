@@ -3,6 +3,7 @@
 import { beforeEach, expect, it, vi, describe } from 'vitest'
 import { act } from 'react'
 import { mount, fakeAdapter, click } from './helpers.jsx'
+import { createLocalFilesAdapter } from '../adapters/local-files.js'
 import { resetHost, setHost } from '../host.js'
 import manifest from '../you-manifest.js'
 
@@ -67,7 +68,7 @@ describe('You: Allowed rooms grid', () => {
       listRooms: vi.fn(async () => ({ rooms: structuredClone(ROOMS), old_names: [] })),
       setRoomPrivate: vi.fn(async (id, on) => ({ id, private: on })),
       clearOldNames: vi.fn(async () => ({})),
-      roomsPageUrl: 'http://127.0.0.1:8765/antechamber/rooms/page',
+      roomsPageUrl: '/rooms',
     })
     try {
       const panel = section(el)
@@ -89,7 +90,7 @@ describe('You: Allowed rooms grid', () => {
       expect(panel.textContent).toContain('To add a room, connect its app. Manage keys in Rooms.')
       const link = panel.querySelector('a')
       expect(link.textContent).toBe('Rooms')
-      expect(link.getAttribute('href')).toBe('http://127.0.0.1:8765/antechamber/rooms/page')
+      expect(link.getAttribute('href')).toBe('/rooms')
     } finally { await unmount() }
   })
 
@@ -224,7 +225,52 @@ describe('You: Allowed rooms grid', () => {
     } finally { await unmount() }
   })
 
-  it('shows empty and engine-down states while keeping the notebook facts visible', async () => {
+  it('no engine URL: local-files adapter has no rooms methods and You shows the managed-by-engine line', async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (url === '/api/you') return { ok: true, status: 200, json: async () => baseNotebook() }
+      throw new Error('Unexpected fetch: ' + url)
+    })
+    const adapter = createLocalFilesAdapter({ baseUrl: '/api', fetchImpl })
+    expect(adapter.listRooms).toBeUndefined()
+    expect(adapter.setRoomPrivate).toBeUndefined()
+    expect(adapter.clearOldNames).toBeUndefined()
+    expect(adapter.roomsPageUrl).toBeUndefined()
+
+    manifest.setup({ adapter })
+    const { default: You } = await manifest.routes[0].load()
+    const { el, unmount } = await mount(You)
+    try {
+      const panel = section(el)
+      expect(panel.textContent).toContain('Rooms are managed by the engine')
+      expect(panel.querySelector('input[type="checkbox"]')).toBeNull()
+      expect(fetchImpl.mock.calls.map(([u]) => u)).toEqual(['/api/you'])
+    } finally { await unmount() }
+  })
+
+  it('shows the owner credential message on 401/403, distinct from engine-not-answering', async () => {
+    for (const status of [403, 401]) {
+      document.body.innerHTML = ''
+      resetHost()
+      const fetchImpl = vi.fn(async (url) => {
+        if (url === '/api/you') return { ok: true, status: 200, json: async () => baseNotebook() }
+        if (url === '/api/rooms') return { ok: false, status, json: async () => ({ error: 'owner credential required' }) }
+        throw new Error('Unexpected fetch: ' + url)
+      })
+      const adapter = createLocalFilesAdapter({ baseUrl: '/api', fetchImpl, roomsPageUrl: '/rooms' })
+      manifest.setup({ adapter })
+      const { default: You } = await manifest.routes[0].load()
+      const { el, unmount } = await mount(You)
+      try {
+        const alert = section(el).querySelector('[role="alert"]')
+        expect(alert).not.toBeNull()
+        expect(alert.textContent).toContain('The dashboard has no owner credential for your engine; start it with ANTECHAMBER_OWNER_CREDENTIAL set')
+        expect(alert.textContent).not.toContain('Your engine is not answering')
+        expect(el.textContent).toContain('Keeps bees.')
+      } finally { await unmount() }
+    }
+  })
+
+  it('shows empty, timeout/refused, and non-connection error states while keeping notebook facts visible', async () => {
     const empty = await renderYou({
       listRooms: vi.fn(async () => ({ rooms: [], old_names: [] })),
       setRoomPrivate: vi.fn(async () => ({})),
@@ -245,6 +291,31 @@ describe('You: Allowed rooms grid', () => {
       expect(section(down.el).querySelector('[role="alert"]').textContent).toContain('Your engine is not answering')
       expect(down.el.textContent).toContain('Keeps bees.')
     } finally { await down.unmount() }
+
+    document.body.innerHTML = ''
+    const timedOut = await renderYou({
+      listRooms: vi.fn(async () => { throw Object.assign(new Error('Request timed out'), { name: 'TimeoutError' }) }),
+      setRoomPrivate: vi.fn(async () => ({})),
+      clearOldNames: vi.fn(async () => ({})),
+    })
+    try {
+      expect(section(timedOut.el).querySelector('[role="alert"]').textContent).toContain('Your engine is not answering')
+      expect(timedOut.el.textContent).toContain('Keeps bees.')
+    } finally { await timedOut.unmount() }
+
+    document.body.innerHTML = ''
+    const serverErr = await renderYou({
+      listRooms: vi.fn(async () => { throw Object.assign(new Error('Rooms store busy'), { status: 500 }) }),
+      setRoomPrivate: vi.fn(async () => ({})),
+      clearOldNames: vi.fn(async () => ({})),
+    })
+    try {
+      const alert = section(serverErr.el).querySelector('[role="alert"]')
+      expect(alert.textContent).toContain('Rooms store busy')
+      expect(alert.textContent).not.toContain('Your engine is not answering')
+      expect(alert.textContent).not.toContain('ANTECHAMBER_OWNER_CREDENTIAL')
+      expect(serverErr.el.textContent).toContain('Keeps bees.')
+    } finally { await serverErr.unmount() }
   })
 
   it('refuses a half-implemented rooms adapter in both you-manifest.setup and setHost', () => {

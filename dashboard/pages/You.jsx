@@ -16,6 +16,26 @@ const CHAT_URLS = { claude: 'https://claude.ai/chat/', chatgpt: 'https://chatgpt
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const isAuth = err => !!(err && err.auth === true)
+const isCredentialError = err => !!(err && (err.status === 401 || err.status === 403))
+const UNREACHABLE_CODES = new Set([
+  'engine_unreachable', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+  'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+])
+const NO_CREDENTIAL_MSG = 'The dashboard has no owner credential for your engine; start it with ANTECHAMBER_OWNER_CREDENTIAL set.'
+
+function isUnreachableError(err) {
+  if (!err) return false
+  if (err.status === 502 || err.status === 504) return true
+  if (UNREACHABLE_CODES.has(err.code) || UNREACHABLE_CODES.has(err.cause?.code)) return true
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') return true
+  if (err.status === undefined) {
+    if (err instanceof TypeError) return true
+    if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|timed out|failed to fetch|networkerror|network error|not answering/i.test(String(err.message || ''))) {
+      return true
+    }
+  }
+  return false
+}
 
 function safeHref(url) {
   if (typeof url !== 'string') return ''
@@ -79,7 +99,7 @@ function OldNames({ names, onClear, busy }) {
 }
 
 function AllowedRooms({
-  hasRooms, rooms, loadFailed, authHidden, roomsError, pending, openRoom, setOpenRoom,
+  hasRooms, rooms, loadState, loadError, roomsError, pending, openRoom, setOpenRoom,
   toggleRoom, oldNames, onClearOld, clearingOld, roomsUrl,
 }) {
   if (!hasRooms) {
@@ -100,12 +120,19 @@ function AllowedRooms({
         Only rooms switched on here see your Private facts. Any other room may see a sealed marker that says only
         &quot;private&quot;, with nothing about what it holds. A new room starts switched off.
       </p>
-      {loadFailed ? (
+      {loadState === 'unreachable' ? (
         <p role="alert" className={meta}>
           Your engine is not answering, so rooms can&apos;t be shown or changed. On the computer that runs it, run{' '}
           <code className={codeClass}>engine status</code> to see why.
         </p>
-      ) : authHidden ? null : rooms === null ? (
+      ) : loadState === 'no-credential' ? (
+        <p role="alert" className={meta}>
+          The dashboard has no owner credential for your engine; start it with{' '}
+          <code className={codeClass}>ANTECHAMBER_OWNER_CREDENTIAL</code> set.
+        </p>
+      ) : loadState === 'error' ? (
+        <p role="alert" className={meta}>{loadError}</p>
+      ) : loadState === 'auth-hidden' ? null : rooms === null ? (
         <p role="status" className={meta}>Loading…</p>
       ) : (
         <>
@@ -358,8 +385,8 @@ export default function You() {
   const [error, setError] = useState('')
   const [rooms, setRooms] = useState(null)
   const [engineOldNames, setEngineOldNames] = useState([])
-  const [roomsLoadFailed, setRoomsLoadFailed] = useState(false)
-  const [roomsAuthHidden, setRoomsAuthHidden] = useState(false)
+  const [roomsLoadState, setRoomsLoadState] = useState('idle')
+  const [roomsLoadError, setRoomsLoadError] = useState('')
   const [roomsError, setRoomsError] = useState('')
   const [openRoom, setOpenRoom] = useState(null)
   const [pendingRooms, setPendingRooms] = useState(() => new Set())
@@ -383,8 +410,8 @@ export default function You() {
     let live = true
     setRooms(null)
     setEngineOldNames([])
-    setRoomsLoadFailed(false)
-    setRoomsAuthHidden(false)
+    setRoomsLoadState('idle')
+    setRoomsLoadError('')
     setRoomsError('')
     setOpenRoom(null)
     if (!hasRooms) return () => { live = false }
@@ -392,10 +419,19 @@ export default function You() {
       if (!live) return
       setRooms(Array.isArray(data?.rooms) ? data.rooms : [])
       setEngineOldNames(Array.isArray(data?.old_names) ? data.old_names : [])
+      setRoomsLoadState('ready')
     }).catch(e => {
       if (!live) return
-      if (isAuth(e)) setRoomsAuthHidden(true)
-      else setRoomsLoadFailed(true)
+      if (isAuth(e)) {
+        setRoomsLoadState('auth-hidden')
+      } else if (isCredentialError(e)) {
+        setRoomsLoadState('no-credential')
+      } else if (isUnreachableError(e)) {
+        setRoomsLoadState('unreachable')
+      } else {
+        setRoomsLoadState('error')
+        setRoomsLoadError(e?.message || 'Could not load rooms.')
+      }
     })
     return () => { live = false }
   }, [adapter, hasRooms])
@@ -439,7 +475,9 @@ export default function You() {
     } catch (e) {
       if (!liveRef.current) return
       setRooms(cur => (cur || []).map(r => (r.id === id ? { ...r, private: prev } : r)))
-      if (!isAuth(e)) setRoomsError(e?.message || 'Could not update room access.')
+      if (!isAuth(e)) {
+        setRoomsError(isCredentialError(e) ? NO_CREDENTIAL_MSG : (e?.message || 'Could not update room access.'))
+      }
     } finally {
       if (liveRef.current) {
         setPendingRooms(cur => { const s = new Set(cur); s.delete(id); return s })
@@ -460,7 +498,9 @@ export default function You() {
         if (liveRef.current) setDoc(updated)
       }
     } catch (e) {
-      if (liveRef.current && !isAuth(e)) setRoomsError(e?.message || 'Could not clear old room names.')
+      if (liveRef.current && !isAuth(e)) {
+        setRoomsError(isCredentialError(e) ? NO_CREDENTIAL_MSG : (e?.message || 'Could not clear old room names.'))
+      }
     } finally {
       if (liveRef.current) setClearingOld(false)
     }
@@ -481,8 +521,8 @@ export default function You() {
         <AllowedRooms
           hasRooms={hasRooms}
           rooms={rooms}
-          loadFailed={roomsLoadFailed}
-          authHidden={roomsAuthHidden}
+          loadState={roomsLoadState}
+          loadError={roomsLoadError}
           roomsError={roomsError}
           pending={pendingRooms}
           openRoom={openRoom}

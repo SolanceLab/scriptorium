@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createLocalHost, safeKey, loadSuggestions, loadFacts, sameAuthority, loadPeople } from '../example-host/serve.mjs'
+import { createLocalHost, safeKey, loadSuggestions, isLoopbackAddress, loadFacts, sameAuthority, loadPeople } from '../example-host/serve.mjs'
 
 let dir, cards, out, server, base
 const calls = []
@@ -205,7 +205,11 @@ test('add a fact by hand: POST /api/facts goes through review.py add-fact', asyn
   assert.equal(calls.length, 0)
 })
 
-test('rooms: returns 503 when no engine URL is configured', async () => {
+test('rooms: no engine URL omits rooms-page-url meta tag and returns 503 on rooms routes', async () => {
+  writeFileSync(join(dir, 'index.html'), '<html><head><title>You</title></head><body></body></html>')
+  const html = await (await api('/you')).text()
+  assert.ok(!html.includes('rooms-page-url'))
+  assert.equal((await api('/rooms', { redirect: 'manual' })).status, 503)
   assert.equal((await api('/api/rooms')).status, 503)
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
   assert.equal((await post('/api/rooms/private', { id: 'r1', on: true })).status, 503)
@@ -260,7 +264,9 @@ test('rooms: proxies /api/rooms* against the engine /antechamber/rooms owner rou
   const u = 'http://127.0.0.1:' + srv.address().port
   try {
     const html = await (await fetch(u + '/you')).text()
-    assert.ok(html.includes('<meta name="rooms-page-url" content="http://127.0.0.1:8765/antechamber/rooms/page">'))
+    assert.ok(html.includes('<meta name="rooms-page-url" content="/rooms">'))
+    assert.ok(!html.includes('owner-secret'))
+    assert.equal(seen.length, 0)
 
     const listed = await (await fetch(u + '/api/rooms')).json()
     assert.deepEqual(listed, {
@@ -297,5 +303,124 @@ test('rooms: proxies /api/rooms* against the engine /antechamber/rooms owner rou
       'POST /antechamber/rooms/private',
       'POST /antechamber/rooms/old-names/clear',
     ])
+  } finally { srv.close() }
+})
+
+test('rooms: GET /rooms mints a one-time page token and redirects to the fragment URL', async () => {
+  const seen = []
+  let tokenStatus = 200
+  let tokenBody = { token: 'one-time-tok-99' }
+  const engineFetch = async (url, init = {}) => {
+    const path = new URL(url).pathname
+    seen.push({ method: init.method || 'GET', path, auth: init.headers?.authorization, body: init.body })
+    if (path === '/antechamber/rooms/page/token' && init.method === 'POST') {
+      return { ok: tokenStatus === 200, status: tokenStatus, json: async () => tokenBody }
+    }
+    if (path === '/antechamber/rooms') {
+      return { ok: false, status: 403, json: async () => ({ error: 'owner credential required' }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not found' }) }
+  }
+  writeFileSync(join(dir, 'index.html'), '<html><head><title>You</title></head><body></body></html>')
+  const srv = createLocalHost({
+    cards, out, engine: '/engine/review.py', root: dir, run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+    roomsUrl: 'http://127.0.0.1:8765/', roomsCred: 'owner-secret', engineFetch,
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const u = 'http://127.0.0.1:' + srv.address().port
+  try {
+    const html = await (await fetch(u + '/you')).text()
+    assert.ok(html.includes('<meta name="rooms-page-url" content="/rooms">'))
+    assert.ok(!html.includes('one-time-tok-99'))
+    assert.ok(!html.includes('owner-secret'))
+    assert.equal(seen.length, 0)
+
+    const redir = await fetch(u + '/rooms', { redirect: 'manual' })
+    assert.equal(redir.status, 302)
+    assert.equal(redir.headers.get('location'), 'http://127.0.0.1:8765/antechamber/rooms/page#t=one-time-tok-99')
+    assert.equal(redir.headers.get('cache-control'), 'no-store')
+    assert.equal(redir.headers.get('referrer-policy'), 'no-referrer')
+    assert.equal(await redir.text(), '')
+    assert.deepEqual(seen, [{
+      method: 'POST',
+      path: '/antechamber/rooms/page/token',
+      auth: 'Bearer owner-secret',
+      body: '{}',
+    }])
+
+    tokenStatus = 403
+    tokenBody = { error: 'owner credential required' }
+    const deniedRooms = await fetch(u + '/rooms', { redirect: 'manual' })
+    assert.equal(deniedRooms.status, 403)
+    assert.equal(deniedRooms.headers.get('location'), null)
+    assert.match(await deniedRooms.text(), /ANTECHAMBER_OWNER_CREDENTIAL/)
+
+    const deniedApi = await fetch(u + '/api/rooms')
+    assert.equal(deniedApi.status, 403)
+  } finally { srv.close() }
+})
+
+test('rooms: GET /rooms is refused from a non-loopback peer without minting a token', async () => {
+  assert.ok(isLoopbackAddress('127.0.0.1'))
+  assert.ok(isLoopbackAddress('::1'))
+  assert.ok(isLoopbackAddress('::ffff:127.0.0.1'))
+  assert.ok(!isLoopbackAddress('192.168.1.50'))
+  assert.ok(!isLoopbackAddress('::ffff:10.0.0.2'))
+  assert.ok(!isLoopbackAddress('2001:db8::1'))
+  assert.ok(!isLoopbackAddress(''))
+  assert.ok(!isLoopbackAddress(undefined))
+
+  const seen = []
+  const srv = createLocalHost({
+    cards, out, engine: '/engine/review.py', root: dir, run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+    roomsUrl: 'http://127.0.0.1:8765', roomsCred: 'owner-secret',
+    engineFetch: async (url) => { seen.push(url); return { ok: true, status: 200, json: async () => ({ token: 'should-not-mint' }) } },
+  })
+  const handler = srv.listeners('request')[0]
+  const invoke = (remoteAddress, extraHeaders = {}) => new Promise((resolve) => {
+    const req = {
+      method: 'GET',
+      url: '/rooms',
+      headers: { host: '127.0.0.1:8788', ...extraHeaders },
+      socket: { remoteAddress },
+    }
+    let status, headers = {}, body = ''
+    const res = {
+      headersSent: false,
+      writeHead(code, hdrs = {}) { status = code; headers = hdrs; this.headersSent = true; return this },
+      end(chunk = '') { body = String(chunk); resolve({ status, headers, body }) },
+    }
+    handler(req, res)
+  })
+
+  for (const addr of ['192.168.1.50', '::ffff:10.0.0.2', '2001:db8::1', undefined]) {
+    const r = await invoke(addr)
+    assert.equal(r.status, 403)
+    assert.equal(r.headers.location, undefined)
+  }
+  const forwarded = await invoke('127.0.0.1', { 'x-forwarded-for': '203.0.113.5' })
+  assert.equal(forwarded.status, 403)
+  assert.equal(forwarded.headers.location, undefined)
+  assert.equal(seen.length, 0)
+})
+
+test('rooms: refused connection and timeout map to 502/504 with engine_unreachable code', async () => {
+  let errToThrow = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+  const srv = createLocalHost({
+    cards, out, engine: '/engine/review.py', root: dir, run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+    roomsUrl: 'http://127.0.0.1:8765', roomsCred: 'owner-secret',
+    engineFetch: async () => { throw errToThrow },
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const u = 'http://127.0.0.1:' + srv.address().port
+  try {
+    const refused = await fetch(u + '/api/rooms')
+    assert.equal(refused.status, 502)
+    assert.equal((await refused.json()).code, 'engine_unreachable')
+
+    errToThrow = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    const timedOut = await fetch(u + '/api/rooms')
+    assert.equal(timedOut.status, 504)
+    assert.equal((await timedOut.json()).code, 'engine_unreachable')
   } finally { srv.close() }
 })

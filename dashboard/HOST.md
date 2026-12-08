@@ -32,9 +32,18 @@ cleared when the owner clicks Clear.
 | `clearOldNames()` | `Promise<any>` — clears the engine's list of old typed room names |
 | `roomsPageUrl` *(optional string)* | Link target for "Rooms" under the grid ("Manage keys in Rooms.") |
 
-The example host proxies these against the engine's local `/antechamber/rooms`
-owner routes (`GET /antechamber/rooms`, `GET /antechamber/rooms/old-names`,
-`POST /antechamber/rooms/private`, `POST /antechamber/rooms/old-names/clear`).
+The example host supplies the three rooms methods and `roomsPageUrl: '/rooms'`
+only when an engine URL is configured (`--rooms-url` or `ANTECHAMBER_URL`);
+without one, the You page shows "Rooms are managed by the engine." When an
+engine URL is set, it proxies the methods against the engine's local
+`/antechamber/rooms` owner routes (`GET /antechamber/rooms`,
+`GET /antechamber/rooms/old-names`, `POST /antechamber/rooms/private`,
+`POST /antechamber/rooms/old-names/clear`), and serves `GET /rooms` (loopback
+only) which requests a one-time page token (`POST /antechamber/rooms/page/token`
+with the owner credential) and redirects to
+`<engine>/antechamber/rooms/page#t=<token>`. A 401/403 response from the engine
+(without `.auth = true`) tells the owner to start the dashboard with
+`ANTECHAMBER_OWNER_CREDENTIAL` set, distinct from connection refused or timeout.
 
 The People page is a dashboard module of the Scriptorium room. The host supplies login, look and the connection.
 

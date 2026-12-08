@@ -37,10 +37,18 @@ describe('local files adapter', () => {
     ])
   })
 
+  it('omits rooms methods when no engine URL is configured', () => {
+    const a = createLocalFilesAdapter({ baseUrl: '/api', fetchImpl: vi.fn() })
+    expect(a.listRooms).toBeUndefined()
+    expect(a.setRoomPrivate).toBeUndefined()
+    expect(a.clearOldNames).toBeUndefined()
+    expect(a.roomsPageUrl).toBeUndefined()
+  })
+
   it('maps rooms methods to the /rooms API and preserves roomsPageUrl', async () => {
     const fetchImpl = vi.fn(async () => ok({ rooms: [], old_names: [] }))
-    const a = createLocalFilesAdapter({ baseUrl: '/api', fetchImpl, roomsPageUrl: 'http://127.0.0.1:8765/antechamber/rooms/page' })
-    expect(a.roomsPageUrl).toBe('http://127.0.0.1:8765/antechamber/rooms/page')
+    const a = createLocalFilesAdapter({ baseUrl: '/api', fetchImpl, roomsPageUrl: '/rooms' })
+    expect(a.roomsPageUrl).toBe('/rooms')
     await a.listRooms()
     await a.setRoomPrivate('r1', true)
     await a.clearOldNames()
@@ -52,9 +60,14 @@ describe('local files adapter', () => {
     ])
   })
 
-  it('turns an error body into an Error', async () => {
+  it('turns an error body into an Error with status and code', async () => {
     const a = createLocalFilesAdapter({ fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ error: 'nope' }) }) })
-    await expect(a.listPeople()).rejects.toThrow('nope')
+    await expect(a.listPeople()).rejects.toMatchObject({ message: 'nope', status: 400 })
+    const b = createLocalFilesAdapter({
+      rooms: true,
+      fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({ error: 'Your engine is not answering.', code: 'engine_unreachable' }) }),
+    })
+    await expect(b.listRooms()).rejects.toMatchObject({ message: 'Your engine is not answering.', status: 502, code: 'engine_unreachable' })
   })
 })
 

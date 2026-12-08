@@ -8,7 +8,7 @@ import { createLocalFilesAdapter, LOCAL_CAPABILITIES } from '../adapters/local-f
 // The page talks to its own address under /api; serve.mjs answers from your card files, the nightly folder and the engine.
 const modules = [manifest, you]
 const roomsPageUrl = document.querySelector('meta[name="rooms-page-url"]')?.getAttribute('content') || undefined
-const host = { adapter: createLocalFilesAdapter({ baseUrl: '/api', roomsPageUrl }), labels: {}, capabilities: LOCAL_CAPABILITIES }
+const host = { adapter: createLocalFilesAdapter({ baseUrl: '/api', rooms: Boolean(roomsPageUrl), roomsPageUrl }), labels: {}, capabilities: LOCAL_CAPABILITIES }
 for (const module of modules) module.setup(host)
 const current = window.location.pathname === '/you' ? you : manifest
 document.title = current.label
