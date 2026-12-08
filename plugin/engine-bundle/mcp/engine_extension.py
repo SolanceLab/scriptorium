@@ -29,10 +29,12 @@ out with nothing in their place; that output is built from named fields only (SE
 This route is local only: the engine's remote door admits POST /mcp alone.
 Standard library only."""
 import contextlib
+import datetime as dt
 import importlib
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -111,26 +113,49 @@ def _setting(service, name, default=None):
     return default if value in (None, "") else value
 
 
+def _addon_root(root):
+    """Validate the Scriptorium folder for the engine add-on; raise a plain Exception (never SystemExit)."""
+    if not root:
+        raise ValueError("Scriptorium folder is not configured; set [scriptorium] root or run connect again")
+    try:
+        return server.resolve_root(root)
+    except FileNotFoundError:
+        raise FileNotFoundError(
+            f"Scriptorium folder is missing: {root} (create it, or run connect again)"
+        ) from None
+    except ValueError as e:
+        raise ValueError(str(e)) from None
+
+
 def configure(root, cards="people", out="found", timezone=None, rooms_module=None):
-    """Point the shared tool handlers at `root` and remember the engine's rooms module. SystemExit when it cannot."""
+    """Point the shared tool handlers at `root` and remember the engine's rooms module. Raises a plain Exception
+    (never SystemExit) when it cannot, so the engine skips the add-on and keeps serving."""
     global _rooms
-    real = server.checked_root(root)
+    real = _addon_root(root)
     if REPO not in sys.path:
         sys.path.append(REPO)
     from engine.pen import LocalFilesPenStore
     _engine_modules()
+    try:
+        pen = LocalFilesPenStore(real, timezone)
+    except (ValueError, KeyError) as e:
+        raise ValueError("invalid pen timezone: " + str(e)) from e
+    prev_root = server.Config.root
     server.Config.root = real
+    try:
+        cards_dir = server.inside_root(cards)
+        out_dir = server.inside_root(out)
+    except BaseException:
+        server.Config.root = prev_root
+        raise
     server.Config.key = ""
     server.Config.keys = {}
     server.Config.key_refs = {"ANTECHAMBER_MCP_KEY", "SCRIPTORIUM_MCP_KEY"}   # never handed to a writer's process
     server.Config.policy = (frozenset(), {}, {})     # each badge reads its own journals
     server.Config.fields, server.Config.history, server.Config.shared_tools = {}, False, {}
-    try:
-        server.Config.pen = LocalFilesPenStore(real, timezone)
-    except (ValueError, KeyError) as e:
-        raise SystemExit("invalid pen timezone: " + str(e))
-    _folders["cards"] = server.inside_root(cards)
-    _folders["out"] = server.inside_root(out)
+    server.Config.pen = pen
+    _folders["cards"] = cards_dir
+    _folders["out"] = out_dir
     _rooms = rooms_module if rooms_module is not None else importlib.import_module("rooms")
 
 
@@ -245,25 +270,67 @@ def _write_journals_map(path, agents):
         raise
 
 
-def journal_owner(agent, locked=False):
+class _EmptyPenStore:
+    """Read-only empty store for an agent with no journal folder yet: answers reads without touching disk."""
+    keeps_history = True
+
+    def collections(self, writer, *, visible=None):
+        return []
+
+    def list(self, writer, collection, pinned_only=False, day=None, limit=20, *, surface=None, visible=None):
+        from engine.pen import validate_writer
+        if type(pinned_only) is not bool or type(limit) is not int or limit < 1:
+            raise ValueError("invalid list filters")
+        if day is not None and (not isinstance(day, str) or dt.date.fromisoformat(day).isoformat() != day):
+            raise ValueError("day must be YYYY-MM-DD")
+        try:
+            validate_writer(collection)
+        except ValueError:
+            raise ValueError("collection not found" if visible is not None else "invalid collection name") from None
+        if visible is not None:
+            raise ValueError("collection not found")
+        return []
+
+    def read(self, writer, id, version=None, *, visible=None):
+        if version is not None and (type(version) is not int or version < 1) and visible is None:
+            raise ValueError("invalid version")
+        if not isinstance(id, str) or re.fullmatch(r"[0-9a-f]{32}", id) is None:
+            raise ValueError("invalid id" if visible is None else "entry not found")
+        raise ValueError("entry not found")
+
+    def history(self, writer, id, *, visible=None):
+        if not isinstance(id, str) or re.fullmatch(r"[0-9a-f]{32}", id) is None:
+            raise ValueError("invalid id" if visible is None else "entry not found")
+        raise ValueError("entry not found")
+
+
+_EMPTY_PEN = _EmptyPenStore()
+
+
+def journal_owner(agent, locked=False, *, create=True):
     """The journal folder (<root>/pen/<folder>) of an agent from rooms.writer. Recorded per agent id on its first
-    use in <root>/pen/.agents.json. An agent's display name never decides it: a journal written before agent ids
-    existed goes to an id only when the owner binds it (bind_legacy_journal, allowed until the id writes its first
-    entry, then never changed); every other agent gets its own folder, named by its id."""
+    write in <root>/pen/.agents.json (under <root>/pen/.agents.lock). When create is False (a read), returns None
+    without recording anything if the agent has no folder yet. An agent's display name never decides it: a journal
+    written before agent ids existed goes to an id only when the owner binds it (bind_legacy_journal, allowed until
+    the id writes its first entry, then never changed); every other agent gets its own folder, named by its id."""
     from engine.pen import validate_writer
     agent_id = agent["id"]
     validate_writer(agent_id)
     path = _journals_map_path()
     if locked:                          # the caller already holds _journals_locked()
-        return _journal_owner_locked(agent_id, path)
+        return _journal_owner_locked(agent_id, path, create=create)
+    if not create:
+        return _read_journals_map(path).get(agent_id)
     with _journals_locked():
-        return _journal_owner_locked(agent_id, path)
+        return _journal_owner_locked(agent_id, path, create=True)
 
 
-def _journal_owner_locked(agent_id, path):
+def _journal_owner_locked(agent_id, path, *, create=True):
     agents = _read_journals_map(path)
     if agent_id in agents:
         return agents[agent_id]
+    if not create:
+        return None
     if agent_id in agents.values():     # never two ids on one folder
         raise ValueError("this agent's journal is already taken")
     agents[agent_id] = agent_id
@@ -451,12 +518,21 @@ def handle(msg, caller):
             return server._result(msg["id"], {"content": [{"type": "text", "text": "a write needs a badge"}],
                                               "isError": True})
         if agent is not None and (name in server.JOURNAL_METHODS or name in server.PEN_ALIASES):
-            # The record stays locked through the call, so an owner's binding never lands between choosing the
+            if name in READ_TOOLS:
+                try:
+                    owner = journal_owner(agent, create=False)
+                except (OSError, ValueError):
+                    return server._result(msg["id"], {"content": [{"type": "text", "text": "this agent's journal "
+                                                      "could not be opened"}], "isError": True})
+                if owner is None:
+                    return server.handle(msg, agent["id"], store=_EMPTY_PEN)
+                return server.handle(msg, owner)
+            # The record stays locked through a write call, so an owner's binding never lands between choosing the
             # folder and writing in it.
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(_journals_locked())
-                    owner = journal_owner(agent, locked=True)   # the folder recorded for this agent id
+                    owner = journal_owner(agent, locked=True, create=True)   # the folder recorded for this agent id
                 except (OSError, ValueError):
                     return server._result(msg["id"], {"content": [{"type": "text", "text": "this agent's journal "
                                                       "could not be opened"}], "isError": True})

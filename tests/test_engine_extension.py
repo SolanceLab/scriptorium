@@ -8,6 +8,7 @@ import os
 import sys
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -509,6 +510,89 @@ class EngineExtension(unittest.TestCase):
         self.assertEqual([set(f) for f in card["facts"]], [{"fact", "quote", "private"}])
         allowed = json.loads(self.call("you_read", {})[0])
         self.assertIn("Legacy hidden page", json.dumps(allowed))
+
+    def test_register_missing_folder_raises_exception_not_system_exit(self):
+        missing = os.path.join(self.root, "missing-scriptorium")
+        svc = FakeService({"scriptorium": {"root": missing}})
+        with self.assertRaises(Exception) as ctx:
+            ext.register(svc, rooms_module=self.rooms)
+        msg = str(ctx.exception)
+        self.assertIn(missing, msg)
+        self.assertIn("create it", msg.lower())
+        self.assertIn("connect", msg.lower())
+        self.assertNotIn(ext.PATH, svc.posts)
+        # Unset root, home folder, and bad timezone also raise plain Exception (never SystemExit).
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SCRIPTORIUM_ROOT", None)
+            for bad_cfg in ({}, {"scriptorium": {"root": os.path.expanduser("~")}},
+                            {"scriptorium": {"root": self.root, "pen_timezone": "Mars/Olympus"}}):
+                bad_svc = FakeService(bad_cfg)
+                with self.assertRaises(Exception):
+                    ext.register(bad_svc, rooms_module=self.rooms)
+                self.assertNotIn(ext.PATH, bad_svc.posts)
+
+    def test_first_read_records_nothing_and_returns_empty(self):
+        agents_file = os.path.join(self.root, "pen", ext.AGENT_JOURNALS)
+        text, err = self.call("journals", {}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        self.assertFalse(err, text)
+        self.assertEqual(json.loads(text), [])
+        text, err = self.call("journal_list", {"collection": "journal"}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        self.assertFalse(err, text)
+        self.assertEqual(json.loads(text), [])
+        text, err = self.call("journal_read", {"id": "0" * 32}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        self.assertTrue(err)
+        self.assertIn("not found", text)
+        self.assertFalse(os.path.exists(agents_file))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "pen", LUCA)))
+        # Even after another agent writes, a first read by LUCA still records nothing for LUCA.
+        text, err = self.call("journal_write", {"collection": "journal", "body": "beta's line"},
+                              key=BARRED_KEY, badge="badge-beta")
+        self.assertFalse(err, text)
+        text, err = self.call("journals", {}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        self.assertFalse(err, text)
+        self.assertEqual(json.loads(text), [])
+        with open(agents_file, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["agents"], {BETA: BETA})
+
+    def test_first_write_records_default_folder_under_lock(self):
+        agents_file = os.path.join(self.root, "pen", ext.AGENT_JOURNALS)
+        holder_code = (
+            "import sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import engine_extension as ext\n"
+            "ext.server.Config.root = sys.argv[2]\n"
+            "with ext._journals_locked():\n"
+            "    print('LOCKED', flush=True)\n"
+            "    sys.stdin.read()\n"
+        )
+        result = {}
+
+        def do_write():
+            result["out"] = self.call("journal_write", {"collection": "journal", "body": "first entry"},
+                                      key=LUCA_CC_KEY, badge="badge-luca-cc")
+
+        with subprocess.Popen(
+            [sys.executable, "-B", "-c", holder_code, os.path.join(HERE, "..", "mcp"), self.root],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+                t = threading.Thread(target=do_write)
+                t.start()
+                t.join(timeout=0.3)
+                self.assertTrue(t.is_alive())                        # blocked on pen/.agents.lock
+                self.assertFalse(os.path.exists(agents_file))        # nothing recorded while lock is held
+            finally:
+                holder.stdin.close()
+                holder.wait(timeout=10)
+            t.join(timeout=10)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(holder.returncode, 0, holder.stderr.read())
+        text, err = result["out"]
+        self.assertFalse(err, text)
+        with open(agents_file, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["agents"], {LUCA: LUCA})
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "pen", ext.AGENT_JOURNALS_LOCK)))
 
 
 

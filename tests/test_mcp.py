@@ -132,6 +132,12 @@ class Tools(unittest.TestCase):
         with self.assertRaises(SystemExit):
             server.configure(os.path.expanduser("~"), KEY)
 
+    def test_refuses_to_start_when_root_folder_is_missing(self):
+        missing = os.path.join(self.root, "no-such-folder")
+        with self.assertRaises(SystemExit) as ctx:
+            server.configure(missing, KEY)
+        self.assertIn(missing, str(ctx.exception))
+
 
 class Http(unittest.TestCase):
     @classmethod

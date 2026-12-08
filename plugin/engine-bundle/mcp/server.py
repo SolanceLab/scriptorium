@@ -835,16 +835,24 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(202) if answer is None else self._send(200, answer)
 
 
-def checked_root(root):
-    """The real path of the one folder the tools may use; SystemExit with a plain reason when it cannot be."""
+def resolve_root(root):
+    """The real path of the one folder the tools may use; ValueError or FileNotFoundError when it cannot be."""
     if not root:
-        raise SystemExit("refusing to start: --root is required (the one folder the tools may read and write)")
+        raise ValueError("refusing to start: --root is required (the one folder the tools may read and write)")
     real = os.path.realpath(os.path.expanduser(root))
     if not os.path.isdir(real):
-        raise SystemExit(f"refusing to start: {root} is not a folder")
+        raise FileNotFoundError(f"refusing to start: {root} is not a folder")
     if real == os.path.realpath(os.path.expanduser("~")) or real == os.path.sep:
-        raise SystemExit("refusing to start: --root must be a dedicated folder, not your home folder or /")
+        raise ValueError("refusing to start: --root must be a dedicated folder, not your home folder or /")
     return real
+
+
+def checked_root(root):
+    """The real path of the one folder the tools may use; SystemExit with a plain reason when it cannot be."""
+    try:
+        return resolve_root(root)
+    except (FileNotFoundError, ValueError) as e:
+        raise SystemExit(str(e)) from None
 
 
 def configure(root, key, writers=None, pen_ref=None, timezone=None):
