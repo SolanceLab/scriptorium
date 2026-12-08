@@ -1,7 +1,7 @@
 {
   "name": "scriptorium",
   "description": "Scriptorium: a journal your AI writes in its own hand, plus notes from your chat history, each with its exact words, source lines and real date.",
-  "version": "2.2.1",
+  "version": "3.0.0",
   "author": {
     "name": "House of Solance"
   },
@@ -11,7 +11,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/SolanceLab/antechamber@v1.5.0",
+        "git+https://github.com/SolanceLab/antechamber@v2.0.0",
         "antechamber-mcp",
         "--route",
         "scriptorium"

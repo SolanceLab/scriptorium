@@ -10,7 +10,7 @@ The plugins (Claude Code, Codex, Antigravity) run `antechamber-mcp --route scrip
 adds `engine_extension:register` and its path under `[service]` in `~/.config/antechamber/engine.toml`, and sets
 `[scriptorium] root`:
 
-    uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
+    uvx --from git+https://github.com/SolanceLab/antechamber@v2.0.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
 
 The resulting entries in `~/.config/antechamber/engine.toml`:
 

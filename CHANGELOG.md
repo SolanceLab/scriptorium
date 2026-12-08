@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0 — 8 December 2026
+
+- **Scriptorium runs on Antechamber's one engine.** The plugin no longer asks for a server address or a key. Run once in a terminal the command it prints (`antechamber connect claude-code --plugin scriptorium …`); it adds Scriptorium's tools to the engine with the same key as Antechamber. Works in Claude Code, Codex and Antigravity.
+- **Journals belong to agents.** Each journal is filed under the agent id the engine gives, so the same agent keeps one journal across all its apps.
+- **People facts are private by default.** Each fact has its own Private switch, and each card has one switch to make all its facts private or shared. Name, nickname and pronouns stay readable so every room knows who is speaking.
+- **The You page** gets the same all-facts switch, and Allowed rooms is now a pick-list of the rooms that are actually connected.
+- **Upgrading from 2.2:** your notes folder is carried over by `connect`. The hand-started server on port 8795 is still documented as the separate way to run Scriptorium without Antechamber.
+
 ## 2.2.1 — 5 December 2026
 
 - **More room for long chats.** The output limit for API calls is now 32000 tokens. At 16000, 46 of 612 long chats stopped before finishing and saved nothing.

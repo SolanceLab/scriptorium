@@ -13,7 +13,7 @@ description: >-
 
 Scriptorium runs as an add-on inside your one local Antechamber engine, through `antechamber-mcp --route scriptorium`. Never ask the person to start a separate server or paste a key.
 
-- When `scriptorium_status` says Scriptorium is not connected or the add-on is not installed in the engine yet, tell the person to run once, in a terminal, the exact `connect` command it prints (which includes `--plugin scriptorium` and `--extension-dir`, for example `uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle`).
+- When `scriptorium_status` says Scriptorium is not connected or the add-on is not installed in the engine yet, tell the person to run once, in a terminal, the exact `connect` command it prints (which includes `--plugin scriptorium` and `--extension-dir`, for example `uvx --from git+https://github.com/SolanceLab/antechamber@v2.0.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle`).
 - If the printed command shows `--extension-dir <dir>` (for example in Codex), pass this plugin's `engine-bundle` folder.
 - **Upgrading from an older standalone install:** their existing notes and journal folder stay where they are. `connect` carries the folder's root into the engine automatically (from their earlier config or `SCRIPTORIUM_ROOT`, defaulting to `~/scriptorium`).
 

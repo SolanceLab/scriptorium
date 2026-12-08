@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PLUGIN = os.path.join(ROOT, "plugin")
 BUNDLE = os.path.join(PLUGIN, "engine-bundle")
-EXPECTED_PIN = "git+https://github.com/SolanceLab/antechamber@v1.5.0"
+EXPECTED_PIN = "git+https://github.com/SolanceLab/antechamber@v2.0.0"
 EXPECTED_ARGS = ["--from", EXPECTED_PIN, "antechamber-mcp", "--route", "scriptorium"]
 
 sys.path.insert(0, os.path.join(ROOT, "mcp"))

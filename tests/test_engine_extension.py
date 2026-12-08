@@ -100,10 +100,10 @@ class FakeHandler:
         pass
 
 
-ALPHA, BETA, LUCA, IMPOSTOR = "agent_a1a1a1a1a1a1a1a1", "agent_b2b2b2b2b2b2b2b2", "agent_c3c3c3c3c3c3c3c3", \
+ALPHA, BETA, IVO, IMPOSTOR = "agent_a1a1a1a1a1a1a1a1", "agent_b2b2b2b2b2b2b2b2", "agent_c3c3c3c3c3c3c3c3", \
     "agent_d4d4d4d4d4d4d4d4"
 ALLOWED_KEY, BARRED_KEY, CANCELLED_KEY = "ak_room_" + "a" * 20, "ak_room_" + "b" * 20, "ak_room_" + "c" * 20
-LUCA_CC_KEY, LUCA_CODEX_KEY, OTHER_KEY = "ak_room_" + "d" * 20, "ak_room_" + "e" * 20, "ak_room_" + "f" * 20
+IVO_CC_KEY, IVO_CODEX_KEY, OTHER_KEY = "ak_room_" + "d" * 20, "ak_room_" + "e" * 20, "ak_room_" + "f" * 20
 YOU = {"sections": [{"id": "about", "name": "About me", "starting_page": "Shared page."},
                     {"id": "old", "name": "Old section", "starting_page": "Legacy hidden page.", "private": True,
                      "note": "extra"}],
@@ -138,13 +138,13 @@ class EngineExtension(unittest.TestCase):
         reg.rooms = {ALLOWED_KEY: ("r-allowed", True), BARRED_KEY: ("r-barred", False),
                      CANCELLED_KEY: ("r-gone", True)}
         reg.cancelled = {CANCELLED_KEY}
-        reg.rooms.update({LUCA_CC_KEY: ("r-luca-cc", False), LUCA_CODEX_KEY: ("r-luca-codex", False),
+        reg.rooms.update({IVO_CC_KEY: ("r-ivo-cc", False), IVO_CODEX_KEY: ("r-ivo-codex", False),
                           OTHER_KEY: ("r-other", False)})
         reg.badges = {"badge-alpha": ("r-allowed", ALPHA, "alpha"), "badge-beta": ("r-barred", BETA, "beta"),
-                      "badge-luca-cc": ("r-luca-cc", LUCA, "luca"),
-                      "badge-luca-codex": ("r-luca-codex", LUCA, "luca"),
-                      # the same display name, a different agent record (a room that named its own badge "luca")
-                      "badge-other-luca": ("r-other", IMPOSTOR, "luca")}
+                      "badge-ivo-cc": ("r-ivo-cc", IVO, "ivo"),
+                      "badge-ivo-codex": ("r-ivo-codex", IVO, "ivo"),
+                      # the same display name, a different agent record (a room that named its own badge "ivo")
+                      "badge-other-ivo": ("r-other", IMPOSTOR, "ivo")}
         self.service = FakeService({"scriptorium": {"root": self.root}})
         ext.register(self.service, rooms_module=self.rooms)
 
@@ -291,44 +291,44 @@ class EngineExtension(unittest.TestCase):
         self.assertIn(os.path.join(self.root, "export.json"), ran[0])
 
     def test_one_agent_shares_its_journal_across_rooms(self):
-        text, err = self.call("journal_write", {"collection": "journal", "body": "luca's line"},
-                              key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journal_write", {"collection": "journal", "body": "ivo's line"},
+                              key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         entry = json.loads(text)["id"]
-        text, err = self.call("journal_read", {"id": entry}, key=LUCA_CODEX_KEY, badge="badge-luca-codex")
+        text, err = self.call("journal_read", {"id": entry}, key=IVO_CODEX_KEY, badge="badge-ivo-codex")
         self.assertFalse(err, text)
-        self.assertEqual(json.loads(text)["body"], "luca's line")
+        self.assertEqual(json.loads(text)["body"], "ivo's line")
         text, err = self.call("journal_read", {"id": entry}, key=BARRED_KEY, badge="badge-beta")
         self.assertTrue(err)                            # another agent never reads it
-        self.assertNotIn("luca's line", text)
+        self.assertNotIn("ivo's line", text)
 
     def test_same_name_different_agent_id_is_not_shared(self):
         # Two rooms bound to one agent id share its journal; another agent id with the same display name sees an
         # empty journal and cannot read, edit or delete the first one's entries.
-        text, err = self.call("journal_write", {"collection": "journal", "body": "luca's line"},
-                              key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journal_write", {"collection": "journal", "body": "ivo's line"},
+                              key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         entry = json.loads(text)["id"]
-        text, err = self.call("journal_read", {"id": entry}, key=LUCA_CODEX_KEY, badge="badge-luca-codex")
+        text, err = self.call("journal_read", {"id": entry}, key=IVO_CODEX_KEY, badge="badge-ivo-codex")
         self.assertFalse(err, text)
-        self.assertEqual(json.loads(text)["body"], "luca's line")
-        other = dict(key=OTHER_KEY, badge="badge-other-luca")
+        self.assertEqual(json.loads(text)["body"], "ivo's line")
+        other = dict(key=OTHER_KEY, badge="badge-other-ivo")
         text, err = self.call("journals", {}, **other)
         self.assertFalse(err, text)
         self.assertNotIn("journal", [j.get("collection", j) if isinstance(j, dict) else j
                                      for j in (json.loads(text) or [])])
-        self.assertNotIn("luca's line", text)
+        self.assertNotIn("ivo's line", text)
         for name, args in (("journal_read", {"id": entry}),
                            ("journal_edit", {"id": entry, "body": "taken over", "based_on": 1}),
                            ("journal_delete", {"id": entry})):
             text, err = self.call(name, args, **other)
             self.assertTrue(err, name)
-            self.assertNotIn("luca's line", text)
-        text, err = self.call("journal_read", {"id": entry}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+            self.assertNotIn("ivo's line", text)
+        text, err = self.call("journal_read", {"id": entry}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
-        self.assertEqual(json.loads(text)["body"], "luca's line")      # untouched
-        self.assertTrue(os.path.isdir(os.path.join(self.root, "pen", LUCA)))
-        self.assertFalse(os.path.exists(os.path.join(self.root, "pen", "luca")))
+        self.assertEqual(json.loads(text)["body"], "ivo's line")      # untouched
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "pen", IVO)))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "pen", "ivo")))
 
     def _legacy_journal(self, name, body):
         """A journal written before agent ids existed: <root>/pen/<display name>."""
@@ -336,9 +336,9 @@ class EngineExtension(unittest.TestCase):
         return store.write(name, "journal", body)
 
     def test_journal_from_before_ids_is_not_handed_out_by_name(self):
-        # Any new agent id can carry the display name "luca": the name alone never opens the old journal.
-        entry = self._legacy_journal("luca", "old line")
-        for key, badge in ((LUCA_CC_KEY, "badge-luca-cc"), (OTHER_KEY, "badge-other-luca")):
+        # Any new agent id can carry the display name "ivo": the name alone never opens the old journal.
+        entry = self._legacy_journal("ivo", "old line")
+        for key, badge in ((IVO_CC_KEY, "badge-ivo-cc"), (OTHER_KEY, "badge-other-ivo")):
             text, err = self.call("journals", {}, key=key, badge=badge)
             self.assertFalse(err, text)
             self.assertNotIn("journal", text)
@@ -349,104 +349,104 @@ class EngineExtension(unittest.TestCase):
                 self.assertTrue(err, name)
                 self.assertNotIn("old line", text)
         with open(os.path.join(self.root, "pen", ext.AGENT_JOURNALS), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["agents"], {LUCA: LUCA, IMPOSTOR: IMPOSTOR})
-        self.assertEqual(server.Config.pen.read("luca", entry)["body"], "old line")     # untouched
+            self.assertEqual(json.load(f)["agents"], {IVO: IVO, IMPOSTOR: IMPOSTOR})
+        self.assertEqual(server.Config.pen.read("ivo", entry)["body"], "old line")     # untouched
 
     def test_journal_from_before_ids_goes_to_the_id_the_owner_binds(self):
-        entry = self._legacy_journal("luca", "old line")
-        ext.bind_legacy_journal("luca", LUCA)
-        for key, badge in ((LUCA_CC_KEY, "badge-luca-cc"), (LUCA_CODEX_KEY, "badge-luca-codex")):
+        entry = self._legacy_journal("ivo", "old line")
+        ext.bind_legacy_journal("ivo", IVO)
+        for key, badge in ((IVO_CC_KEY, "badge-ivo-cc"), (IVO_CODEX_KEY, "badge-ivo-codex")):
             text, err = self.call("journal_read", {"id": entry}, key=key, badge=badge)
             self.assertFalse(err, text)
             self.assertEqual(json.loads(text)["body"], "old line")
         # another id with the same name gets an empty journal and cannot touch the old one
-        text, err = self.call("journals", {}, key=OTHER_KEY, badge="badge-other-luca")
+        text, err = self.call("journals", {}, key=OTHER_KEY, badge="badge-other-ivo")
         self.assertFalse(err, text)
         self.assertNotIn("journal", text)
         for name, args in (("journal_read", {"id": entry}), ("journal_edit", {"id": entry, "body": "x", "based_on": 1}),
                            ("journal_delete", {"id": entry})):
-            text, err = self.call(name, args, key=OTHER_KEY, badge="badge-other-luca")
+            text, err = self.call(name, args, key=OTHER_KEY, badge="badge-other-ivo")
             self.assertTrue(err, name)
             self.assertNotIn("old line", text)
         with open(os.path.join(self.root, "pen", ext.AGENT_JOURNALS), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["agents"], {LUCA: "luca", IMPOSTOR: IMPOSTOR})
+            self.assertEqual(json.load(f)["agents"], {IVO: "ivo", IMPOSTOR: IMPOSTOR})
         # the binding never changes later
         with self.assertRaises(ValueError):
-            ext.bind_legacy_journal("luca", IMPOSTOR)           # that journal already belongs to LUCA
+            ext.bind_legacy_journal("ivo", IMPOSTOR)           # that journal already belongs to IVO
         with self.assertRaises(ValueError):
-            ext.bind_legacy_journal("luca", LUCA)               # LUCA already has its journal
-        text, err = self.call("journal_read", {"id": entry}, key=OTHER_KEY, badge="badge-other-luca")
+            ext.bind_legacy_journal("ivo", IVO)               # IVO already has its journal
+        text, err = self.call("journal_read", {"id": entry}, key=OTHER_KEY, badge="badge-other-ivo")
         self.assertTrue(err)
-        text, err = self.call("journal_read", {"id": entry}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journal_read", {"id": entry}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
 
     def test_binding_is_refused_after_first_use_or_without_an_old_journal(self):
         with self.assertRaises(ValueError):
-            ext.bind_legacy_journal("luca", LUCA)               # no old journal named luca
+            ext.bind_legacy_journal("ivo", IVO)               # no old journal named ivo
         text, err = self.call("journal_write", {"collection": "journal", "body": "new"},
-                              key=OTHER_KEY, badge="badge-other-luca")
+                              key=OTHER_KEY, badge="badge-other-ivo")
         self.assertFalse(err, text)
-        entry = self._legacy_journal("luca", "old line")
+        entry = self._legacy_journal("ivo", "old line")
         with self.assertRaises(ValueError):
-            ext.bind_legacy_journal("luca", IMPOSTOR)           # IMPOSTOR already has its own journal
-        text, err = self.call("journal_read", {"id": entry}, key=OTHER_KEY, badge="badge-other-luca")
+            ext.bind_legacy_journal("ivo", IMPOSTOR)           # IMPOSTOR already has its own journal
+        text, err = self.call("journal_read", {"id": entry}, key=OTHER_KEY, badge="badge-other-ivo")
         self.assertTrue(err)
-        for bad in (("../x", LUCA), ("luca", ".agents.json"), ("luca", "a/b")):
+        for bad in (("../x", IVO), ("ivo", ".agents.json"), ("ivo", "a/b")):
             with self.assertRaises(ValueError):
                 ext.bind_legacy_journal(*bad)
 
     def test_owner_can_bind_after_a_read_only_first_use(self):
-        entry = self._legacy_journal("luca", "old line")
-        text, err = self.call("journals", {}, key=LUCA_CC_KEY, badge="badge-luca-cc")     # read-only first use
+        entry = self._legacy_journal("ivo", "old line")
+        text, err = self.call("journals", {}, key=IVO_CC_KEY, badge="badge-ivo-cc")     # read-only first use
         self.assertFalse(err, text)
-        ext.bind_legacy_journal("luca", LUCA)
-        text, err = self.call("journal_read", {"id": entry}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        ext.bind_legacy_journal("ivo", IVO)
+        text, err = self.call("journal_read", {"id": entry}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         self.assertEqual(json.loads(text)["body"], "old line")
         with self.assertRaises(ValueError):
-            ext.bind_legacy_journal("luca", LUCA)               # bound once, never again
+            ext.bind_legacy_journal("ivo", IVO)               # bound once, never again
 
     def test_binding_keeps_entries_the_agent_already_wrote(self):
-        self._legacy_journal("luca", "old line")
+        self._legacy_journal("ivo", "old line")
         text, err = self.call("journal_write", {"collection": "journal", "body": "mine"},
-                              key=LUCA_CC_KEY, badge="badge-luca-cc")
+                              key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         with self.assertRaises(ValueError):
-            ext.bind_legacy_journal("luca", LUCA)
-        text, err = self.call("journals", {}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+            ext.bind_legacy_journal("ivo", IVO)
+        text, err = self.call("journals", {}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         self.assertIn("journal", text)
         with open(os.path.join(self.root, "pen", ext.AGENT_JOURNALS), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["agents"], {LUCA: LUCA})
+            self.assertEqual(json.load(f)["agents"], {IVO: IVO})
 
     def test_bind_command_waits_for_the_engine_lock(self):
-        self._legacy_journal("luca", "old line")
+        self._legacy_journal("ivo", "old line")
         with ext._journals_locked():
             run = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "mcp", "engine_extension.py"),
-                                    "bind-legacy-journal", "--root", self.root, "luca", LUCA],
+                                    "bind-legacy-journal", "--root", self.root, "ivo", IVO],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 with self.assertRaises(subprocess.TimeoutExpired):
                     run.wait(timeout=3)                             # blocked while another process holds the record
-                ext._write_journals_map(ext._journals_map_path(), {IMPOSTOR: "luca"})   # written under the lock
+                ext._write_journals_map(ext._journals_map_path(), {IMPOSTOR: "ivo"})   # written under the lock
             except BaseException:
                 run.kill()
                 raise
         out, errout = run.communicate(timeout=60)
         self.assertNotEqual(run.returncode, 0, out)               # it read the record written under the lock
         with open(os.path.join(self.root, "pen", ext.AGENT_JOURNALS), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["agents"], {IMPOSTOR: "luca"})
+            self.assertEqual(json.load(f)["agents"], {IMPOSTOR: "ivo"})
 
     def test_bind_legacy_journal_command(self):
-        self._legacy_journal("luca", "old line")
+        self._legacy_journal("ivo", "old line")
         run = subprocess.run([sys.executable, os.path.join(HERE, "..", "mcp", "engine_extension.py"),
-                              "bind-legacy-journal", "--root", self.root, "luca", LUCA],
+                              "bind-legacy-journal", "--root", self.root, "ivo", IVO],
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stderr)
         with open(os.path.join(self.root, "pen", ext.AGENT_JOURNALS), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["agents"], {LUCA: "luca"})
+            self.assertEqual(json.load(f)["agents"], {IVO: "ivo"})
         run = subprocess.run([sys.executable, os.path.join(HERE, "..", "mcp", "engine_extension.py"),
-                              "bind-legacy-journal", "--root", self.root, "luca", IMPOSTOR],
+                              "bind-legacy-journal", "--root", self.root, "ivo", IMPOSTOR],
                              capture_output=True, text=True, timeout=60)
         self.assertNotEqual(run.returncode, 0)
 
@@ -533,22 +533,22 @@ class EngineExtension(unittest.TestCase):
 
     def test_first_read_records_nothing_and_returns_empty(self):
         agents_file = os.path.join(self.root, "pen", ext.AGENT_JOURNALS)
-        text, err = self.call("journals", {}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journals", {}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         self.assertEqual(json.loads(text), [])
-        text, err = self.call("journal_list", {"collection": "journal"}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journal_list", {"collection": "journal"}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         self.assertEqual(json.loads(text), [])
-        text, err = self.call("journal_read", {"id": "0" * 32}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journal_read", {"id": "0" * 32}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertTrue(err)
         self.assertIn("not found", text)
         self.assertFalse(os.path.exists(agents_file))
-        self.assertFalse(os.path.exists(os.path.join(self.root, "pen", LUCA)))
-        # Even after another agent writes, a first read by LUCA still records nothing for LUCA.
+        self.assertFalse(os.path.exists(os.path.join(self.root, "pen", IVO)))
+        # Even after another agent writes, a first read by IVO still records nothing for IVO.
         text, err = self.call("journal_write", {"collection": "journal", "body": "beta's line"},
                               key=BARRED_KEY, badge="badge-beta")
         self.assertFalse(err, text)
-        text, err = self.call("journals", {}, key=LUCA_CC_KEY, badge="badge-luca-cc")
+        text, err = self.call("journals", {}, key=IVO_CC_KEY, badge="badge-ivo-cc")
         self.assertFalse(err, text)
         self.assertEqual(json.loads(text), [])
         with open(agents_file, encoding="utf-8") as f:
@@ -569,7 +569,7 @@ class EngineExtension(unittest.TestCase):
 
         def do_write():
             result["out"] = self.call("journal_write", {"collection": "journal", "body": "first entry"},
-                                      key=LUCA_CC_KEY, badge="badge-luca-cc")
+                                      key=IVO_CC_KEY, badge="badge-ivo-cc")
 
         with subprocess.Popen(
             [sys.executable, "-B", "-c", holder_code, os.path.join(HERE, "..", "mcp"), self.root],
@@ -591,7 +591,7 @@ class EngineExtension(unittest.TestCase):
         text, err = result["out"]
         self.assertFalse(err, text)
         with open(agents_file, encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["agents"], {LUCA: LUCA})
+            self.assertEqual(json.load(f)["agents"], {IVO: IVO})
         self.assertTrue(os.path.isfile(os.path.join(self.root, "pen", ext.AGENT_JOURNALS_LOCK)))
 
 
@@ -641,14 +641,14 @@ class RealRoomsInterface(unittest.TestCase):
         self.root = os.path.realpath(tmp.name)
         reg = self.real.Registry(os.path.join(self.root, "registry", "rooms.json"))
         cred = reg.create_owner("computer-1", "Test computer")
-        cc = reg.enrol(cred, "claude-code", "computer-1", agents=({"new": "luca"},))
-        luca = cc["agents"][0]["id"]
-        codex = reg.enrol(cred, "codex", "computer-1", agents=(luca,))
-        other = reg.enrol(cred, "antigravity", "computer-1", agents=({"new": "luca"},))
-        self.luca, self.impostor = luca, other["agents"][0]["id"]
-        self.assertNotEqual(self.luca, self.impostor)
-        self.cc = (cc["key"], cc["badges"][luca])
-        self.codex = (codex["key"], codex["badges"][luca])
+        cc = reg.enrol(cred, "claude-code", "computer-1", agents=({"new": "ivo"},))
+        ivo = cc["agents"][0]["id"]
+        codex = reg.enrol(cred, "codex", "computer-1", agents=(ivo,))
+        other = reg.enrol(cred, "antigravity", "computer-1", agents=({"new": "ivo"},))
+        self.ivo, self.impostor = ivo, other["agents"][0]["id"]
+        self.assertNotEqual(self.ivo, self.impostor)
+        self.cc = (cc["key"], cc["badges"][ivo])
+        self.codex = (codex["key"], codex["badges"][ivo])
         self.other = (other["key"], other["badges"][self.impostor])
         patch = mock.patch.object(self.real, "default", lambda: reg)
         patch.start()
@@ -667,25 +667,25 @@ class RealRoomsInterface(unittest.TestCase):
 
     def test_writer_shape(self):
         caller = self.real.default().identify(*self.cc)
-        self.assertEqual(self.real.writer(caller, "mallory"), {"id": self.luca, "name": "luca"})
-        self.assertEqual(ext.badge_agent(caller), {"id": self.luca, "name": "luca"})
+        self.assertEqual(self.real.writer(caller, "mallory"), {"id": self.ivo, "name": "ivo"})
+        self.assertEqual(ext.badge_agent(caller), {"id": self.ivo, "name": "ivo"})
         self.assertIsNone(ext.badge_agent(self.real.default().identify(self.cc[0])))
 
     def test_one_id_shares_a_journal_and_the_same_name_does_not(self):
-        text, err = self.call("journal_write", {"collection": "journal", "body": "luca's line"}, self.cc)
+        text, err = self.call("journal_write", {"collection": "journal", "body": "ivo's line"}, self.cc)
         self.assertFalse(err, text)
         entry = json.loads(text)["id"]
         text, err = self.call("journal_read", {"id": entry}, self.codex)
         self.assertFalse(err, text)
-        self.assertEqual(json.loads(text)["body"], "luca's line")
+        self.assertEqual(json.loads(text)["body"], "ivo's line")
         for name, args in (("journal_read", {"id": entry}), ("journal_edit", {"id": entry, "body": "x", "based_on": 1}),
                            ("journal_delete", {"id": entry})):
             text, err = self.call(name, args, self.other)
             self.assertTrue(err, name)
-            self.assertNotIn("luca's line", text)
+            self.assertNotIn("ivo's line", text)
         pen = os.path.join(self.root, "scriptorium", "pen")
-        self.assertTrue(os.path.isdir(os.path.join(pen, self.luca)))
-        self.assertFalse(os.path.exists(os.path.join(pen, "luca")))
+        self.assertTrue(os.path.isdir(os.path.join(pen, self.ivo)))
+        self.assertFalse(os.path.exists(os.path.join(pen, "ivo")))
 
 
 if __name__ == "__main__":

@@ -230,7 +230,7 @@ test('rooms: proxies /api/rooms* against the engine /antechamber/rooms owner rou
           rooms: [{
             id: 'r1', name: 'Claude Code · Desk Mac', app: 'Claude Code', kind: 'local',
             computer_id: 'm1', computer_name: 'Desk Mac', private: priv, last_seen: '2026-12-07T17:52:00+07:00',
-            agents: [{ id: 'agt-1', name: 'Wren', origin: 'owner' }],
+            agents: [{ id: 'agt-1', name: 'Tamsin', origin: 'owner' }],
           }],
         }),
       }
@@ -273,7 +273,7 @@ test('rooms: proxies /api/rooms* against the engine /antechamber/rooms owner rou
       rooms: [{
         id: 'r1', name: 'Claude Code · Desk Mac', app: 'Claude Code', computer: 'Desk Mac',
         kind: 'local', private: false, last_seen: '2026-12-07T17:52:00+07:00',
-        agents: [{ id: 'agt-1', name: 'Wren' }],
+        agents: [{ id: 'agt-1', name: 'Tamsin' }],
       }],
       old_names: ['desktop', 'phone'],
     })

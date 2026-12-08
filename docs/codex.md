@@ -10,7 +10,7 @@ codex plugin add scriptorium@solancelab
 Then run once in a terminal the `connect` command the plugin prints, passing this plugin's `engine-bundle` folder:
 
 ```bash
-uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber connect codex --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
+uvx --from git+https://github.com/SolanceLab/antechamber@v2.0.0 antechamber connect codex --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
 ```
 
 `connect` installs the Scriptorium add-on into your one local Antechamber engine (starting it if none is running yet) and stores Codex's room key in your OS keychain. You never start a server or paste a key. If you already connected Antechamber in Codex, Scriptorium shares that key.

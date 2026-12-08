@@ -24,7 +24,7 @@ Made by House of Solance · free for noncommercial use · credit required
 
 Scriptorium keeps your AI's journal and writes chat notes, and [Antechamber](https://github.com/SolanceLab/antechamber) finds notes and chat lines without writing anything.
 
-> 🆕 **New in 2.2.1:** long chats get more room for their answer, and You facts can be checked against your own words, with the doubtful ones listed under To check. Private is now a switch on each fact, on by default; categories only sort. The You page has a menu to filter and order facts, each Claude or ChatGPT fact links to its chat, and `python3 engine/user_info.py --out <results> resort` moves an older notebook's "Private" section into the other categories.
+> 🆕 **New in 3.0.0:** Scriptorium runs on Antechamber's one engine in Claude Code, Codex and Antigravity, with no address or key to paste, and people facts are private by default.
 
 <table>
 <tr>
@@ -72,7 +72,7 @@ In Antigravity: `agy plugin install ./plugin` from a checkout of this repo.
 Next, run once in a terminal the `connect` command the plugin prints when you first open it (it passes `--plugin scriptorium` and the plugin's `engine-bundle` folder):
 
 ```bash
-uvx --from git+https://github.com/SolanceLab/antechamber@v1.5.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
+uvx --from git+https://github.com/SolanceLab/antechamber@v2.0.0 antechamber connect claude-code --plugin scriptorium --extension-dir <plugin-folder>/engine-bundle
 ```
 
 Replace `claude-code` with `codex` or `antigravity` for those apps. `connect` installs the Scriptorium add-on into your one local Antechamber engine (starting it if none is running yet) and stores this app's key in your OS keychain. You never start a server or paste a key. If Antechamber is already connected in the same app, Scriptorium shares that app's key.

@@ -16,7 +16,7 @@ const ROOMS = [
     kind: 'local',
     private: true,
     last_seen: '2026-12-07T17:52:00+07:00',
-    agents: [{ id: 'agt-1', name: 'Wren' }, { id: 'agt-2', name: 'Sable' }],
+    agents: [{ id: 'agt-1', name: 'Tamsin' }, { id: 'agt-2', name: 'Sable' }],
   },
   {
     id: 'r-remote',
@@ -173,7 +173,7 @@ describe('You: Allowed rooms grid', () => {
       expect(localDetails).toContain('App: Claude Code')
       expect(localDetails).toContain('Computer: Desk Mac')
       expect(localDetails).toContain('Last seen 7 Dec 2026, 17:52')
-      expect(localDetails).toContain('Agents: Wren, Sable')
+      expect(localDetails).toContain('Agents: Tamsin, Sable')
       expect(localDetails).not.toContain('Reached through your tunnel')
 
       await act(async () => { remoteBtn.click() })
