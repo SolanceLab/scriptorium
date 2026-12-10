@@ -27,7 +27,9 @@ export const DEFAULT_CAPABILITIES = { editCards: true, links: true }
  * @property {(id: string) => Promise<any>} removeFact
  * @property {(id: string, value: boolean) => Promise<any>} [setFactPrivate]  optional, with setPersonPrivate
  * @property {(personId: string, value: boolean) => Promise<any>} [setPersonPrivate]  optional: the card's one switch
- * @property {(personId: string, text: string) => Promise<any>} [addFact]  optional: a fact typed by hand
+ * @property {(personId: string, text: string) => Promise<any>} [addFact]  optional: a note typed by the owner
+ * @property {(personId: string, facts: Object[]) => Promise<any>} [restoreFacts]  optional: Undo's second try adds only the missing items
+ * @property {(messageId: string) => any} [openMessage]  optional: show the whole chat message behind a quote
  */
 
 const METHODS = ['listPeople', 'createPerson', 'updatePerson', 'deletePerson', 'listLinks', 'addLink', 'removeLink',

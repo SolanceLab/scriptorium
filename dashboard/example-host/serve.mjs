@@ -3,6 +3,7 @@
 // and the facts, suggestions and accepted fields the nightly run keeps. It listens on this computer only.
 //   node serve.mjs --cards CARDS_DIR --out OUT_DIR [--port 8788] [--engine PATH_TO_review.py]
 // Changes are made by review.py (run as a child process), so there is one implementation and one lock.
+// Before it listens, engine/notes_split.py turns any card's `notes` text into authored items.
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -82,12 +83,17 @@ export async function loadPeople(cardsDir, outDir) {
     // all_private: the card's saved default for new facts; only an explicit false is shared.
     const person = { id: key, name: String(pname), kind: String(doc.kind || 'human'), aka, notes, circles: [], links: [], all_private: doc.all_private !== false }
     if (typeof doc.standing === 'string') person.standing = doc.standing
+    // Text shown as notes that is not the card's own `notes` field is not waiting to be split.
+    if (typeof doc.notes !== 'string' && notes) person.notes_derived = true
     // How many facts the card has and how many are private, so the card switch's line shows before facts are opened.
     if (outDir) {
       const facts = await readJson(join(outDir, 'facts', key + '.json'), [])
       const list = Array.isArray(facts) ? facts.filter(isObj) : []
       person.fact_count = list.length
       person.private_count = list.filter((f) => f.private !== false).length
+      // The written notes' words, so the roster search finds a card by them without opening it.
+      const written = list.filter((f) => f.origin === 'authored' && typeof f.fact === 'string').map((f) => f.fact).join('\n')
+      if (written) person.authored_text = written
     }
     for (const f of FIELDS) {
       const v = f in acc ? acc[f] : f in own ? own[f] : doc[f]
@@ -118,11 +124,12 @@ export async function loadHeld(review) {
       value: { fact: h.fact, why: h.why || '' }, quote: h.quote || '' }))
 }
 
-/** A short fingerprint of a fact's own words; the same as review.py's, so a change can name the fact it means. */
+/** A short fingerprint of a fact's own words and saved id; the same as review.py's, so a change can name the fact it means. */
 export function factRev(f) {
   const q = typeof f.quote === 'string' ? f.quote : ''
   const t = typeof f.fact === 'string' ? f.fact : ''
-  return createHash('sha1').update(q + '\0' + t, 'utf8').digest('hex').slice(0, 12)
+  const i = typeof f.id === 'string' ? f.id : ''
+  return createHash('sha1').update(q + '\0' + t + (i ? '\0' + i : ''), 'utf8').digest('hex').slice(0, 12)
 }
 
 /** Facts of one person; the id is KEY:N, N counting from 1 as review.py does. */
@@ -153,6 +160,24 @@ export function runPython(args, input) {
 export function findEngine() {
   for (const p of [resolve(here, '..', '..', 'engine', 'review.py'), resolve(here, '..', '..', 'engine', 'writer', 'review.py')]) if (existsSync(p)) return p
   return resolve(here, '..', '..', 'engine', 'review.py')
+}
+
+/**
+ * Splits every card's `notes` into authored items (engine/notes_split.py, next to review.py). The engine clears a
+ * card's notes only after the saved items give the text back; a card that fails keeps them and is logged.
+ */
+export async function splitNotes({ cards, out, engine = findEngine(), run = runPython, log = console.error }) {
+  const r = await run([join(dirname(engine), 'notes_split.py'), '--cards-dir', cards, '--out', out])
+  if (r.code !== 0) log((r.stderr || r.stdout || 'notes_split.py failed').trim())
+  return r.code === 0
+}
+
+/** Splits any waiting notes, then listens on this computer only. Resolves with the listening server. */
+export async function startLocalHost(options, port) {
+  await splitNotes(options)
+  const server = createLocalHost(options)
+  await new Promise((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done) })
+  return server
 }
 
 function parseRoomsUrl(raw) {
@@ -411,6 +436,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(o.port || 8788)
   const roomsUrl = o['rooms-url'] || process.env.ANTECHAMBER_URL || ''
   const roomsCred = process.env.ANTECHAMBER_OWNER_CREDENTIAL || ''
-  createLocalHost({ cards: resolve(o.cards), out: resolve(o.out), ...(o.engine ? { engine: resolve(o.engine) } : {}), roomsUrl, roomsCred })
-    .listen(port, '127.0.0.1', () => console.log(`People page: http://127.0.0.1:${port}/  (cards: ${resolve(o.cards)}, found: ${resolve(o.out)})`))
+  await startLocalHost({ cards: resolve(o.cards), out: resolve(o.out), ...(o.engine ? { engine: resolve(o.engine) } : {}), roomsUrl, roomsCred }, port)
+  console.log(`People page: http://127.0.0.1:${port}/  (cards: ${resolve(o.cards)}, found: ${resolve(o.out)})`)
 }

@@ -26,3 +26,27 @@ export function notesNewestFirst(notes) {
   const original = head.join('\n').trim()
   return [...ordered, ...(original ? [original] : [])].join('\n\n')
 }
+
+// A card's items: authored (written by the owner or an agent) or found in chats. An item with no origin is from chats.
+export const isAuthored = (item) => item.origin === 'authored'
+
+// Newest first by said_on. An undated item sorts with the oldest date listed above it, so it never passes another
+// undated item; with no date above it, it stays at the top. Equal dates keep the order the host sent.
+export function itemsNewestFirst(items) {
+  let oldest = ''
+  const dated = items.map((item) => {
+    const date = String(item.said_on || '')
+    if (date && (!oldest || date < oldest)) oldest = date
+    return { item, date: date || oldest }
+  })
+  // Array sort is stable, so equal dates stay as they came.
+  const sorted = dated.filter((d) => d.date).sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1))
+  return [...dated.filter((d) => !d.date), ...sorted].map((d) => d.item)
+}
+
+// "by <name>": the owner's display name, else the agent's name when the host gave one, else its id.
+export function authorName(item, labels = {}) {
+  const author = item.author || 'owner'
+  if (author === 'owner') return labels.ownerName || 'you'
+  return (labels.agents && labels.agents[author]) || author
+}

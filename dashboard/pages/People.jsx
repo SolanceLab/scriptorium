@@ -1,6 +1,6 @@
 // Scriptorium — Copyright (c) 2026 House of Solance. PolyForm Noncommercial 1.0.0. Required Notice: Copyright (c) 2026 House of Solance (https://github.com/SolanceLab)
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { notesNewestFirst } from './peopleNotes'
+import { notesNewestFirst, isAuthored, itemsNewestFirst, authorName } from './peopleNotes'
 import { useHost } from '../host.js'
 import { allSwitchLine, isPrivate } from './privacy.js'
 
@@ -48,7 +48,7 @@ const fieldLabel = labelClasses + ' block mb-1.5'
 function whatGoesWithThem(person, incoming = 0) {
   const parts = []
   if (person.standing && person.standing.trim()) parts.push('standing')
-  if (person.notes && person.notes.trim()) parts.push('notes')
+  if ((person.notes && person.notes.trim()) || person.fact_count > 0) parts.push('notes')
   const conns = Array.isArray(person.connections) ? person.connections.length : 0
   if (conns) parts.push(conns === 1 ? 'the person around them' : `the ${conns} people around them`)
   // Links both ways go with the row (ON DELETE CASCADE): theirs, and the ones on other cards pointing at them.
@@ -103,8 +103,8 @@ function ConnectionChip({ c }) {
   )
 }
 
-// The facts of one card, shared by "Found in chats" and the card's privacy switch (which counts them).
-function useFoundFacts(personId, version) {
+// The items of one card, shared by its two sections and the card's privacy switch (which counts them).
+function useFoundFacts(personId, version, onItems) {
   const { adapter } = useHost()
   const [facts, setFacts] = useState(null)
   const [error, setError] = useState(null)
@@ -115,7 +115,9 @@ function useFoundFacts(personId, version) {
     setError(null)
     try {
       const d = await adapter.listFacts(personId)
-      if (mine === seq.current) setFacts(d.facts || [])
+      if (mine !== seq.current) return
+      setFacts(d.facts || [])
+      onItems?.(personId, d.facts || [])
     } catch (err) {
       if (mine === seq.current && !isAuth(err)) setError(err.message || 'Could not load')
     }
@@ -125,31 +127,119 @@ function useFoundFacts(personId, version) {
   return { personId, facts, error, setError, load }
 }
 
-// "Found in chats": facts the nightly reader found in the owner's chats, straight onto the card with an edit button
-// (DECISIONS found-in-chats-shape). Loaded only when opened, so the page doesn't ask for every card at once.
-function FoundInChats({ found, canPrivate = false }) {
+const emptyLine = "text-sm text-[color:var(--page-faint)] font-[Söhne,sans-serif]"
+const smallButton = "min-h-[44px] px-2 text-xs uppercase tracking-[0.1em]"
+const faint = "text-[color:var(--page-faint)]"
+const goldButton = "min-h-[44px] px-3 text-sm border border-[color:var(--gold-soft)] text-[color:var(--gold-text)] rounded-md disabled:opacity-50"
+const itemInput = "flex-1 min-w-0 text-base bg-[color:var(--ink)] border border-[color:var(--gold-soft)] rounded-md px-2 py-1.5 text-[color:var(--page)] font-[Söhne,sans-serif]"
+
+// The saved words behind a chat item, opened by a tap. The host may also offer the whole message (openMessage).
+function ChatQuote({ item, onError }) {
   const { adapter } = useHost()
+  const [shown, setShown] = useState(false)
+  const messageId = (Array.isArray(item.message_ids) ? item.message_ids[0] : undefined) ?? item.message_id
+  const canOpen = typeof adapter.openMessage === 'function' && messageId !== undefined && messageId !== null && messageId !== ''
+  const openFull = async () => {
+    try {
+      await adapter.openMessage(messageId)
+    } catch (err) {
+      if (!isAuth(err)) onError(err.message || 'Could not open the message')
+    }
+  }
+  return (
+    <div>
+      <button type="button" aria-expanded={shown} onClick={() => setShown(v => !v)}
+        className="min-h-[44px] min-w-[44px] flex items-center gap-1.5 text-sm text-[color:var(--page-dim)] underline underline-offset-4 hover:text-[color:var(--gold-text)]">
+        from the chat
+      </button>
+      {shown && (
+        <div className="border-l border-[color:var(--rule-mid)] pl-3">
+          <p className="text-sm text-[color:var(--page-muted)] font-[Söhne,sans-serif] whitespace-pre-wrap break-words">
+            {item.quote ? `“${item.quote}”` : 'No quote was saved.'}
+          </p>
+          {canOpen && (
+            <button type="button" onClick={openFull}
+              className="min-h-[44px] text-sm text-[color:var(--gold-text)] underline underline-offset-4">Open the full message</button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// What a restored item must keep. Its id may be new.
+const kindOf = (f) => (isAuthored(f) ? 'authored' : 'chats')
+// Where an item came from: its writer, day and chat words, without its text.
+const itemTrace = (f) => [
+  isAuthored(f) ? f.author || 'owner' : '',
+  f.said_on || '',
+  f.quote || '',
+  (Array.isArray(f.message_ids) ? f.message_ids : [f.message_id]).filter(id => id !== undefined && id !== null && id !== '').map(String),
+]
+// An item by its content: its text, kind, writer, day and chat words. The id and Private are not part of it.
+const contentKey = (f) => JSON.stringify([f.fact, kindOf(f), ...itemTrace(f)])
+const restoredFields = (f) => JSON.stringify([contentKey(f), isPrivate(f)])
+
+// The items of `list` that `other` does not have, one for one.
+function itemsNotIn(list, other, key = contentKey) {
+  const left = other.map(key)
+  return list.filter(f => {
+    const i = left.indexOf(key(f))
+    if (i < 0) return true
+    left.splice(i, 1)
+    return false
+  })
+}
+
+// The held copy together with the card as it is now: an item on the card keeps the card's Private, a held item that
+// is not there is kept, and so is an item only the card has.
+function withCard(held, now) {
+  const left = [...now]
+  const kept = held.map(h => {
+    const i = left.findIndex(c => contentKey(c) === contentKey(h))
+    if (i < 0) return h
+    const [cur] = left.splice(i, 1)
+    return { ...h, private: isPrivate(cur) }
+  })
+  return [...kept, ...left]
+}
+
+// A card's items in two sections: "Authored" (notes someone wrote) and "Found in chats" (what the nightly reader
+// found, DECISIONS found-in-chats-shape). Loaded only when opened, so the page doesn't ask for every card at once.
+function CardItems({ found, canPrivate = false }) {
+  const { adapter, labels } = useHost()
   const { personId, facts, error, setError, load } = found
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(null)   // { id, text }
   const [busy, setBusy] = useState(null)
   const [adding, setAdding] = useState('')
+  const [tall, setTall] = useState(false)   // the box grows once the note has more than one line
   const canAdd = typeof adapter.addFact === 'function'
   const addingNow = useRef(false)   // set at once, so a second Enter before the next render cannot add twice
-  // A fact typed by hand; the host gives it the card's saved default.
+  // A note typed by hand; the host saves it as an authored item with the card's saved default.
   const add = async () => {
-    const text = adding.trim()
-    if (!text || addingNow.current) return
+    const text = adding   // word for word: never trimmed
+    if (!text.trim() || addingNow.current) return
     addingNow.current = true
     setBusy('add'); setError(null)
     try {
       await adapter.addFact(personId, text)
       setAdding('')
+      setTall(false)
       await load()
     } catch (err) {
       if (!isAuth(err)) setError(err.message || 'Could not save')
     } finally { addingNow.current = false; setBusy(null) }
   }
+
+  // A one-line input drops line breaks, so a pasted or Shift+Enter break moves the note into a text area.
+  const insertLines = (e, text) => {
+    e.preventDefault()
+    const { selectionStart: from, selectionEnd: to } = e.target
+    setAdding(adding.slice(0, from) + text.replace(/\r\n?/g, '\n') + adding.slice(to))
+    setTall(true)
+  }
+  const addBox = { className: itemInput, 'aria-label': 'Add a fact', placeholder: 'Add a note', value: adding, onChange: e => setAdding(e.target.value) }
 
   const toggle = () => { const o = !open; setOpen(o); if (o && facts === null) load() }
   const save = async (id, body) => {
@@ -165,65 +255,93 @@ function FoundInChats({ found, canPrivate = false }) {
     } finally { setBusy(null) }
   }
 
+  const authored = facts && itemsNewestFirst(facts.filter(isAuthored))
+  const fromChats = facts && itemsNewestFirst(facts.filter(f => !isAuthored(f)))
+
+  const header = (title, list) => (
+    <button type="button" onClick={toggle} aria-expanded={open} className={labelClasses + ' min-h-[44px] flex items-center gap-1.5 hover:text-[color:var(--page)] transition-colors'}>
+      <span>{title}</span>
+      {list && <span className={metaClasses}>{list.length}</span>}
+      <span className="text-[color:var(--page-faint)] normal-case tracking-normal">{open ? '▾' : '▸'}</span>
+    </button>
+  )
+
+  const row = (f) => {
+    const mine = isAuthored(f)
+    const isEditing = editing?.id === f.id
+    const Field = mine ? 'textarea' : 'input'
+    return (
+      <div key={f.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
+        <span className={metaClasses + ' shrink-0 sm:pt-0.5'}>{f.said_on || 'undated'}</span>
+        <div className="min-w-0 flex-1">
+          {isEditing ? (
+            <div className="flex gap-2">
+              <Field className={itemInput} rows={mine ? 3 : undefined} aria-label="Edit the text"
+                value={editing.text} onChange={e => setEditing({ id: f.id, text: e.target.value })} />
+              <button onClick={() => save(f.id, { fact: editing.text })} disabled={busy === f.id || !editing.text.trim()} className={goldButton}>Save</button>
+              <button onClick={() => setEditing(null)} className="min-h-[44px] px-2 text-sm text-[color:var(--page-dim)]">Cancel</button>
+            </div>
+          ) : (
+            <p className={'text-sm text-[color:var(--page)] font-[Söhne,sans-serif] break-words' + (mine ? ' whitespace-pre-wrap' : '')}>
+              {f.fact}
+              {!mine && f.source && <span className={faint}> · {/^chat\b/.test(f.source) ? 'chat' : f.source}</span>}
+              {f.status === 'edited' && <span className={faint}> · edited</span>}
+            </p>
+          )}
+          {mine && <p className={'text-xs ' + faint}>by {authorName(f, labels)}</p>}
+          {/* A fact typed by hand before items had an origin has no chat behind it. */}
+          {!mine && f.source !== 'added by hand' && <ChatQuote item={f} onError={setError} />}
+        </div>
+        {!isEditing && (
+          <div className="flex gap-1 shrink-0">
+            <button onClick={() => setEditing({ id: f.id, text: f.fact })} className={smallButton + ' text-[color:var(--page-dim)] hover:text-[color:var(--gold-text)]'}>Edit</button>
+            <button onClick={() => save(f.id, { remove: true })} disabled={busy === f.id} className={smallButton + ' text-[color:var(--page-faint)] hover:text-[color:var(--gold-text)] disabled:opacity-50'}>Remove</button>
+          </div>
+        )}
+        {canPrivate && !isEditing && (
+          <label className="flex min-h-[44px] shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" role="switch" checked={isPrivate(f)} disabled={busy === f.id}
+              aria-label={'Private: ' + f.fact}
+              onChange={e => save(f.id, { private: e.target.checked })} />
+            Private
+          </label>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="pt-2 border-t border-[color:var(--rule-dim)]">
-      <button onClick={toggle} className={labelClasses + ' min-h-[44px] flex items-center gap-1.5 hover:text-[color:var(--page)] transition-colors'}>
-        <span>Found in chats</span>
-        {facts && <span className={metaClasses}>{facts.length}</span>}
-        <span className="text-[color:var(--page-faint)] normal-case tracking-normal">{open ? '▾' : '▸'}</span>
-      </button>
-      {open && (
-        <div className="space-y-2 mt-1">
-          {facts === null && !error && <p className="text-sm text-[color:var(--page-faint)]">Loading…</p>}
-          {facts && facts.length === 0 && <p className="text-sm text-[color:var(--page-faint)] font-[Söhne,sans-serif]">Nothing found in chats yet.</p>}
-          {facts && facts.map(f => (
-            <div key={f.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
-              <span className={metaClasses + ' shrink-0 sm:pt-0.5'}>{f.said_on}</span>
-              <div className="min-w-0 flex-1">
-                {editing?.id === f.id ? (
-                  <div className="flex gap-2">
-                    <input className="flex-1 min-w-0 text-base bg-[color:var(--ink)] border border-[color:var(--gold-soft)] rounded-md px-2 py-1.5 text-[color:var(--page)] font-[Söhne,sans-serif]"
-                      value={editing.text} onChange={e => setEditing({ id: f.id, text: e.target.value })} />
-                    <button onClick={() => save(f.id, { fact: editing.text })} disabled={busy === f.id || !editing.text.trim()}
-                      className="min-h-[44px] px-3 text-sm border border-[color:var(--gold-soft)] text-[color:var(--gold-text)] rounded-md disabled:opacity-50">Save</button>
-                    <button onClick={() => setEditing(null)} className="min-h-[44px] px-2 text-sm text-[color:var(--page-dim)]">Cancel</button>
-                  </div>
-                ) : (
-                  <p className="text-sm text-[color:var(--page)] font-[Söhne,sans-serif] break-words" title={[f.quote && `“${f.quote}”`, f.source].filter(Boolean).join(' · ') || undefined}>
-                    {f.fact}
-                    {f.source && <span className="text-[color:var(--page-faint)]"> · {/^chat\b/.test(f.source) ? 'chat' : f.source}</span>}
-                    {f.status === 'edited' && <span className="text-[color:var(--page-faint)]"> · edited</span>}
-                  </p>
+      <section aria-label="Authored">
+        {header('Authored', authored)}
+        {open && (
+          <div className="mt-1 mb-2 flex flex-col gap-2">
+            {authored && authored.length === 0 && <p className={emptyLine}>No notes yet.</p>}
+            {authored && authored.map(row)}
+            {canAdd && (
+              <div className="flex gap-2">
+                {tall ? <textarea {...addBox} rows={4} autoFocus /> : (
+                  <input {...addBox}
+                    onKeyDown={e => { if (e.key !== 'Enter') return; if (e.shiftKey) insertLines(e, '\n'); else add() }}
+                    onPaste={e => { const t = e.clipboardData?.getData('text') || ''; if (/[\r\n]/.test(t)) insertLines(e, t) }} />
                 )}
+                <button onClick={add} disabled={busy === 'add' || !adding.trim()} className={goldButton}>Add a note</button>
               </div>
-              {editing?.id !== f.id && (
-                <div className="flex gap-1 shrink-0">
-                  <button onClick={() => setEditing({ id: f.id, text: f.fact })} className="min-h-[44px] px-2 text-xs uppercase tracking-[0.1em] text-[color:var(--page-dim)] hover:text-[color:var(--gold-text)]">Edit</button>
-                  <button onClick={() => save(f.id, { remove: true })} disabled={busy === f.id} className="min-h-[44px] px-2 text-xs uppercase tracking-[0.1em] text-[color:var(--page-faint)] hover:text-[color:var(--gold-text)] disabled:opacity-50">Remove</button>
-                </div>
-              )}
-              {canPrivate && editing?.id !== f.id && (
-                <label className="flex min-h-[44px] shrink-0 items-center gap-2 text-sm">
-                  <input type="checkbox" role="switch" checked={isPrivate(f)} disabled={busy === f.id}
-                    aria-label={'Private: ' + f.fact}
-                    onChange={e => save(f.id, { private: e.target.checked })} />
-                  Private
-                </label>
-              )}
-            </div>
-          ))}
-          {canAdd && (
-            <div className="flex gap-2">
-              <input className="flex-1 min-w-0 text-base bg-[color:var(--ink)] border border-[color:var(--gold-soft)] rounded-md px-2 py-1.5 text-[color:var(--page)] font-[Söhne,sans-serif]"
-                aria-label="Add a fact" placeholder="Add a fact" value={adding}
-                onChange={e => setAdding(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add() }} />
-              <button onClick={add} disabled={busy === 'add' || !adding.trim()}
-                className="min-h-[44px] px-3 text-sm border border-[color:var(--gold-soft)] text-[color:var(--gold-text)] rounded-md disabled:opacity-50">Add</button>
-            </div>
-          )}
-          {error && <p className="text-sm text-[color:var(--gold-text)]">{error}</p>}
-        </div>
-      )}
+            )}
+          </div>
+        )}
+      </section>
+      <section aria-label="Found in chats">
+        {header('Found in chats', fromChats)}
+        {open && (
+          <div className="space-y-2 mt-1">
+            {facts === null && !error && <p className={emptyLine}>Loading…</p>}
+            {fromChats && fromChats.length === 0 && <p className={emptyLine}>Nothing found in chats yet.</p>}
+            {fromChats && fromChats.map(row)}
+          </div>
+        )}
+      </section>
+      {open && error && <p className="text-sm text-[color:var(--gold-text)]">{error}</p>}
     </div>
   )
 }
@@ -287,10 +405,10 @@ function IdentityFields({ person }) {
   )
 }
 
-function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, onPrivacyChange, deleting, canEdit = true }) {
+function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, onPrivacyChange, onItems, deleting, canEdit = true }) {
   const { adapter } = useHost()
   const canPrivate = typeof adapter.setPersonPrivate === 'function' && typeof adapter.setFactPrivate === 'function'
-  const found = useFoundFacts(person.id, factsVersion)
+  const found = useFoundFacts(person.id, factsVersion, onItems)
   const [open, setOpen] = useState(false)
   // Two steps on purpose. There is no red in the house palette, so the guard
   // against a mis-tap is a second deliberate press, not a colour.
@@ -446,14 +564,14 @@ function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, 
         </div>
       )}
 
-      {/* Notes — collapsible (they accumulate) */}
+      {/* The card's old notes text, read only: not yet split into items (or text the host derived for a card without it) */}
       {hasNotes && (
         <div className="pt-2 border-t border-[color:var(--rule-dim)]">
           <button
             onClick={() => setOpen(o => !o)}
             className={labelClasses + ' flex items-center gap-1.5 hover:text-[color:var(--page)] transition-colors'}
           >
-            <span>Notes</span>
+            <span>{person.notes_derived ? 'Notes' : 'Not yet split'}</span>
             <span className="text-[color:var(--page-faint)] normal-case tracking-normal">{open ? '▾' : '▸'}</span>
           </button>
           {open && (
@@ -464,7 +582,7 @@ function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, 
         </div>
       )}
 
-      <FoundInChats found={found} canPrivate={canPrivate} />
+      <CardItems found={found} canPrivate={canPrivate} />
 
       {/* Confirm strip — names the person and what goes with them */}
       {confirming && (
@@ -503,7 +621,7 @@ function PersonCard({ person, factsVersion = 0, incoming = 0, onEdit, onDelete, 
 
 const emptyForm = {
   name: '', kind: 'human', pronouns: '', relationship: '', group_context: '',
-  standing: '', notes: '', akaText: '', connections: [], circles: [], discordText: '',
+  standing: '', akaText: '', connections: [], circles: [], discordText: '',
   care: '', birthday: '', work: '', place: '', timezone: '', runs_on: '', accounts: [], dates: [],
 }
 
@@ -515,7 +633,6 @@ function personToForm(p) {
     relationship: p.relationship || '',
     group_context: p.group_context || '',
     standing: p.standing || '',
-    notes: p.notes || '',
     akaText: Array.isArray(p.aka) ? p.aka.join(', ') : '',
     circles: Array.isArray(p.circles) ? p.circles : [],
     discordText: Array.isArray(p.discord_ids) ? p.discord_ids.join(', ') : '',
@@ -608,7 +725,6 @@ function PersonForm({ mode, person, roster = [], onSaved, onCancel, onLinksChang
       relationship: form.relationship.trim(),
       group_context: form.group_context.trim(),
       standing: form.standing.trim(),
-      notes: form.notes.trim(),
       aka,
       connections,
       care: form.care.trim(),
@@ -619,7 +735,7 @@ function PersonForm({ mode, person, roster = [], onSaved, onCancel, onLinksChang
     }
     // runs on belongs to AI cards only; the API refuses it on anyone else
     if (form.kind === 'ai') payload.runs_on = form.runs_on.trim()
-    // Circles and Discord ids go only when they changed, so editing a note never rewrites them from a stale copy.
+    // Circles and Discord ids go only when they changed, so editing one field never rewrites them from a stale copy.
     const same = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort())
     if (mode !== 'edit' || !same(form.circles, person?.circles)) payload.circles = form.circles
     if (mode !== 'edit' || !same(discord_ids, person?.discord_ids)) payload.discord_ids = discord_ids
@@ -760,12 +876,6 @@ function PersonForm({ mode, person, roster = [], onSaved, onCancel, onLinksChang
       <div>
         <label className={fieldLabel}>Standing</label>
         <textarea className={inputClass} rows={2} value={form.standing} onChange={e => set('standing', e.target.value)} placeholder="Where things stand — say it the way it really is." />
-      </div>
-
-      {/* Notes */}
-      <div>
-        <label className={fieldLabel}>Notes</label>
-        <textarea className={inputClass} rows={3} value={form.notes} onChange={e => set('notes', e.target.value)} placeholder="Anything worth holding about them." />
       </div>
 
       {/* Nicknames */}
@@ -944,8 +1054,8 @@ export default function People() {
   const [editingId, setEditingId] = useState(null) // null | 'new' | person.id
   const [deletingId, setDeletingId] = useState(null)
   // The whole record of the last removal, held so Undo can write it back.
-  // `standing` and `notes` accumulate over months — they are the part that
-  // could not be reconstructed from memory if a tap went wrong.
+  // `standing` and the card's items accumulate over months — they are the part
+  // that could not be reconstructed from memory if a tap went wrong.
   const [justRemoved, setJustRemoved] = useState(null)
   const [undoing, setUndoing] = useState(false)
 
@@ -958,6 +1068,12 @@ export default function People() {
   // Same idea for the roster: any newer load, delete or accept makes an
   // older in-flight listPeople response stale, so it cannot restore a row.
   const peopleGen = useRef(0)
+
+  // The roster search reads authored_text, so it follows the items each card just read.
+  const syncSearchText = (id, items) => {
+    const text = items.filter(isAuthored).map(f => f.fact).join('\n')
+    setPeople(ps => ps.map(p => p.id === id && (p.authored_text || '') !== text ? { ...p, authored_text: text } : p))
+  }
 
   const decide = async (s, action) => {
     setDecidingId(s.id)
@@ -1002,18 +1118,32 @@ export default function People() {
 
   useEffect(() => { refresh() }, [])
 
-  const onSaved = () => { setEditingId(null); setJustRemoved(null); refresh() }
+  // A save ends the Undo window, except while some items are still only held here.
+  const onSaved = () => { setEditingId(null); setJustRemoved(r => r?.restored ? r : null); refresh() }
 
   const removePerson = async (person) => {
+    const waiting = justRemoved?.restored ? justRemoved : null
+    // There is room for one recovery copy, so another removal must not replace it.
+    if (waiting && waiting.restored.id !== person.id) {
+      setError(`${waiting.name}'s notes are still waiting. Try again or dismiss them first.`)
+      return
+    }
     setDeletingId(person.id)
     setError(null)
     peopleGen.current++
     try {
+      // Read before the delete, so Undo has the items even from a host that does not hand them back.
+      // If they cannot be read, nothing is removed.
+      const held = (await adapter.listFacts(person.id)).facts || []
       const data = await adapter.deletePerson(person.id)
       peopleGen.current++
       // Prefer the row the API confirms it deleted over the one this page was
       // rendering — the page copy can be stale if the record changed elsewhere.
-      setJustRemoved(data.person || person)
+      const removed = data.person || person
+      let items = Array.isArray(data.facts) ? data.facts : held
+      // Removing a half-restored card keeps the items it never got back.
+      if (waiting) items = withCard(waiting.facts, items)
+      setJustRemoved(items.length ? { ...removed, facts: items } : removed)
       setPeople(ps => ps.filter(p => p.id !== person.id))
     } catch (err) {
       if (isAuth(err)) return
@@ -1026,23 +1156,89 @@ export default function People() {
   // Undo re-creates the person from the record the delete handed back. It comes
   // back with a NEW id — satellites in `connections` are matched by name, not
   // id, so nothing else on the roster points at the old one.
+  // The held record is let go only once every item is seen on the restored card.
+  // "Try again" only adds: it never deletes a card, an item or a relation.
   const undoRemove = async () => {
     if (!justRemoved) return
     setUndoing(true)
     setError(null)
-    const { id, created_at, updated_at, ...record } = justRemoved
-    // The API refuses empty/null circles and discord_ids, so leave them out when empty.
-    for (const k of ['circles', 'discord_ids']) {
-      if (!Array.isArray(record[k]) || record[k].length === 0) delete record[k]
+    const { restored, ...held } = justRemoved
+    const items = held.facts || []
+    const { name } = held
+    const notRestored = (missing) => `${missing} of their ${items.length} notes were not restored`
+    const readItems = async (id) => (await adapter.listFacts(id)).facts || []
+    // A held item is added only when no item on the card has its content, so a second copy never joins one there.
+    const absent = (now) => {
+      const have = new Set(now.map(contentKey))
+      return items.filter(f => !have.has(contentKey(f)))
     }
     try {
-      await adapter.createPerson({ ...record, confirm_new: true })
-      setJustRemoved(null)
+      if (restored) {
+        if (restored.id === undefined) {
+          setError(`${name} is back, but this app did not say which card is theirs, so their notes can't be checked.`)
+          return
+        }
+        const cardId = restored.id
+        if (((await adapter.listPeople()).people || []).some(p => p.id === cardId)) {
+          let now = await readItems(cardId)
+          let missing = absent(now)
+          const canAdd = typeof adapter.restoreFacts === 'function'
+          if (missing.length && canAdd) {
+            await adapter.restoreFacts(cardId, missing)
+            now = await readItems(cardId)
+            missing = absent(now)
+          }
+          // An item already on the card is left as it is, so say when a private one is shared there.
+          const there = new Set(now.map(restoredFields))
+          const shared = missing.length ? 0 : items.filter(f => isPrivate(f) && !there.has(restoredFields(f))).length
+          if (!missing.length) setJustRemoved(null)
+          await refresh()
+          if (missing.length) {
+            const why = canAdd ? '' : " This app can't add notes to a card that is already there."
+            setError(`${name} is back, but ${notRestored(missing.length)}.${why}`)
+          } else if (shared) {
+            setError(`${name}'s notes are back. ${shared} that ${shared === 1 ? 'was' : 'were'} private ${shared === 1 ? 'is' : 'are'} now shared: check the card.`)
+          }
+          return
+        }
+        // The card is gone. It is made again once, so a list that leaves it out cannot pile up cards.
+        if (restored.recreated) {
+          setError(`${name}'s card was not found. Their notes are still kept here.`)
+          return
+        }
+      }
+      const { id, created_at, updated_at, ...record } = held
+      // The items go back as items. A notes text is sent only if the record still held one that was never split.
+      if (!record.notes || !String(record.notes).trim() || record.notes_derived) delete record.notes
+      delete record.notes_derived
+      delete record.authored_text
+      // The API refuses empty/null circles and discord_ids, so leave them out when empty.
+      for (const k of ['circles', 'discord_ids']) {
+        if (!Array.isArray(record[k]) || record[k].length === 0) delete record[k]
+      }
+      const created = await adapter.createPerson({ ...record, confirm_new: true })
+      if (!items.length) {
+        setJustRemoved(null)
+        await refresh()
+        return
+      }
+      const newId = created?.person?.id ?? created?.id
+      const kept = { ...held, restored: { id: newId, recreated: Boolean(restored) } }
+      setJustRemoved(kept)
+      if (newId === undefined) {
+        await refresh()
+        setError(`${name} is back, but their notes could not be checked.`)
+        return
+      }
+      // The copy is let go only when every item is on the card with all its fields.
+      const missing = itemsNotIn(items, await readItems(newId), restoredFields).length
+      if (!missing) setJustRemoved(null)
       await refresh()
+      if (missing) setError(`${name} is back, but ${notRestored(missing)}.`)
     } catch (err) {
       if (isAuth(err)) return
       // The record is still in state, so the bar stays and Undo can be retried.
-      setError(err.message || `Could not put ${justRemoved.name} back`)
+      setError(err.message || `Could not put ${name} back`)
     } finally {
       setUndoing(false)
     }
@@ -1078,6 +1274,7 @@ export default function People() {
           p.group_context,
           p.standing,
           p.notes,
+          p.authored_text,
           ...(Array.isArray(p.connections) ? p.connections.map(c => c?.name) : []),
           ...(Array.isArray(p.links) ? p.links.map(linkName) : []),
           ...(Array.isArray(p.circles) ? p.circles : []),
@@ -1145,7 +1342,11 @@ export default function People() {
       {justRemoved && (
         <div className="flex flex-wrap items-center gap-3 border border-[color:var(--gold-soft)] bg-[color:var(--gold-glow)] rounded-md px-3 py-2.5">
           <p className="text-sm text-[color:var(--page)] font-[Söhne,sans-serif]">
-            Removed <span className="text-[color:var(--gold-text)]">{justRemoved.name}</span> from the roster.
+            {justRemoved.restored ? (
+              <>Notes for <span className="text-[color:var(--gold-text)]">{justRemoved.name}</span> are kept here until they are restored, or you dismiss this or leave the page.</>
+            ) : (
+              <>Removed <span className="text-[color:var(--gold-text)]">{justRemoved.name}</span> from the roster.</>
+            )}
           </p>
           <div className="ml-auto flex items-center gap-2">
             <button
@@ -1153,7 +1354,7 @@ export default function People() {
               disabled={undoing}
               className="px-3 py-1.5 text-sm border border-[color:var(--gold-soft)] text-[color:var(--gold-text)] rounded-md transition-colors hover:bg-[color:var(--gold-glow)] disabled:opacity-50"
             >
-              {undoing ? 'Putting back…' : 'Undo'}
+              {undoing ? 'Putting back…' : justRemoved.restored ? 'Try again' : 'Undo'}
             </button>
             <button
               onClick={() => setJustRemoved(null)}
@@ -1237,6 +1438,7 @@ export default function People() {
                 incoming={incomingCount[person.id] || 0}
                 onEdit={(p) => setEditingId(p.id)}
                 onDelete={removePerson}
+                onItems={syncSearchText}
                 onPrivacyChange={(id, value) => setPeople(ps => ps.map(p => p.id !== id ? p : {
                   ...p, all_private: value,
                   // the switch sets every fact, so the host's count of private facts is now all or none

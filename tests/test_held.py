@@ -71,7 +71,7 @@ class Held(unittest.TestCase):
         with open(os.path.join(self.out, "facts", "nate.json"), encoding="utf-8") as f:
             facts = json.load(f)
         self.assertEqual(facts, [{"fact": "Plays the cello.", "quote": "Nate plays the cello", "source": "chat",
-                                  "private": True, "message_ids": ["m1"]}])      # no said_on: the set-aside time is not when it was said
+                                  "origin": "chats", "private": True, "message_ids": ["m1"]}])      # no said_on: the set-aside time is not when it was said
         self.assertEqual(self.held(), [])
         self.assertEqual(self.decided()[hid], "kept")
         self.assertNotEqual(self.run_review("keep-held", hid)[0], 0)      # not twice

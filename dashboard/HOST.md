@@ -62,21 +62,57 @@ Every method returns a Promise.
 
 | Method | Returns |
 |---|---|
-| `listPeople()` | `{ people: [{ id, name, ..., links, all_private?, fact_count?, private_count? }] }`, every person with their `links` included (the House sends `limit=500&include_links=1`). `all_private` is the card's saved default for new facts (true when missing); `fact_count` and `private_count`, when sent, let the card switch show how many facts differ before the facts are opened |
-| `createPerson(payload)` | the created person. The same payload the form sends (name, kind, notes, circles, discord_ids, accounts, dates, ...). Undo of a delete sends the removed record plus `confirm_new: true` |
+| `listPeople()` | `{ people: [{ id, name, ..., links, all_private?, fact_count?, private_count? }] }`, every person with their `links` included (the House sends `limit=500&include_links=1`). `all_private` is the card's saved default for new facts (true when missing); `fact_count` and `private_count`, when sent, let the card switch show how many facts differ before the facts are opened. `authored_text` is the text of the card's authored items, joined; the roster search reads it, so a host that stores notes as items must send it |
+| `createPerson(payload)` | the created person. The same payload the form sends (name, kind, circles, discord_ids, accounts, dates, ...). Undo of a delete sends the removed record plus `confirm_new: true`, and `facts`: the removed card's items. Save every one under the new person with all its fields (new ids are fine), and return the person with its new `id`. The page then reads them back with `listFacts`; until all are there with the same `fact`, `origin`, `author`, `said_on`, `quote`, `message_ids` and `private`, it keeps its copy and offers "Try again". "Try again" never deletes anything. It adds only the items the card does not have, matched by `fact`, `origin`, `author`, `said_on`, `quote` and `message_ids` (so a note removed or edited since comes back), and leaves the rest as they are. It needs `restoreFacts` for that. If the card is no longer in `listPeople`, it is created again, once |
 | `updatePerson(id, patch)` | the updated person. The form sends circles, discord_ids, accounts and dates only when they changed |
-| `deletePerson(id)` | `{ person }`, the row that was deleted (the page keeps it for Undo) |
+| `deletePerson(id)` | `{ person, facts? }`, the row that was deleted and its items. The page keeps them for Undo (without `facts` here, it uses what `listFacts` returned just before the delete) |
 | `listLinks(id)` | `{ links: [{ id, relation, other_id, other?: { name } }] }` |
 | `addLink(id, { other_id, relation, inverse_relation? })` | the created link |
 | `removeLink(linkId)` | anything |
 | `listSuggestions()` | `{ suggestions: [...] }`, pending ones only. If this fails the roster still shows |
 | `decideSuggestion(id, 'accept' \| 'dismiss')` | anything. After `accept` the page calls `listPeople()` again |
-| `listFacts(personId)` | `{ facts: [{ id, fact, said_on, source?, quote?, status?, private }] }`. A fact without `private` is private |
+| `listFacts(personId)` | `{ facts: [{ id, fact, said_on, source?, quote?, status?, private, origin?, author?, message_ids? }] }`. A fact without `private` is private; see "Items on a card" |
 | `editFact(id, text)` | anything. Saves the edited text |
 | `removeFact(id)` | anything |
 | `setFactPrivate(id, value)` *(optional)* | anything. Sets one fact's `private` flag (`true` or `false`) |
 | `setPersonPrivate(personId, value)` *(optional)* | anything. The card's one switch: sets every fact of that person to `value` and saves `value` as the card's default for new facts, in one change |
-| `addFact(personId, text)` *(optional)* | anything. Adds a fact typed by hand; it starts as the card's saved default. A host without it shows no Add box |
+| `addFact(personId, text)` *(optional)* | anything. Saves a note the owner typed as an authored item: `origin: 'authored'`, `author: 'owner'`, `said_on` today (set by the host), `private` the card's saved default, `fact` word for word. A host without it shows no "Add a note" box |
+| `restoreFacts(personId, facts)` *(optional)* | anything. Used by "Try again" after an Undo: adds these items to an existing card with all their fields (new ids are fine). Save them exactly: an item saved with different words stays on the card, and the next try adds it again |
+| `openMessage(messageId)` *(optional)* | anything. Shows the whole chat message behind an item. With it, an opened quote also has "Open the full message"; without it, only the quote |
+
+### Items on a card
+
+A card's facts are items, shown in two sections, newest first by `said_on`. An item with no `said_on` (or an empty one) shows as
+"undated". It sorts with the oldest date listed above it (at the top when there is none), so undated items keep their
+order.
+
+| Field | Meaning |
+|---|---|
+| `origin` | `'chats'` or `'authored'`. Missing means `'chats'` |
+| `author` | authored items only: the writing agent's id, or `'owner'`. Shown as "by ..." |
+| `said_on` | `YYYY-MM-DD`, or empty for an old note with no date. New items get the day they are written |
+
+For "by ...", the page uses `labels.ownerName` for the owner (default `you`) and `labels.agents[id]` for an agent
+(default: the id). A chats item has a "from the chat" button that opens its saved `quote`. An authored item's `fact`
+has no length cap and may have several lines; its `quote` may be empty.
+
+The page no longer writes a card's `notes` text. A person that still carries `notes` shows it read only as
+"Not yet split" (a host that derives that text from something else sends `notes_derived: true`, and it shows as "Notes").
+
+### Splitting old notes (file hosts)
+
+```
+python3 -m engine.notes_split --cards-dir people
+python3 -m engine.notes_split --cards-dir people --out elsewhere
+python3 -m engine.notes_split --cards-dir people --dry-run
+```
+
+Code only, no model. Each dated line, and each other unindented line, becomes a private authored item of the owner;
+undated indented and bulleted lines stay with the item above. A line with no leading date and no single date inside it stays undated. The items are appended to `facts/<key>.json` in `--out`
+(default: `found`, next to the cards folder) and read back,
+and the card's `notes` is cleared only when they give the original text exactly (each item keeps the line breaks around
+it in `lead` and `sep`). A card that fails keeps its notes and is reported. Running it again adds nothing twice. The
+example host runs it every time it starts.
 
 ### Private facts on a card
 

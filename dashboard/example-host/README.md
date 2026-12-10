@@ -18,7 +18,8 @@ What works here:
 
 - The roster lists your cards, with the values you accepted from the nightly run (`fields/<key>.json`) merged in.
 - Suggestions: Accept and Dismiss run `engine/review.py`, the same command you could run by hand, with its lock.
-- Found in chats: facts list per person; Edit changes a fact's text (marked edited), Remove deletes it.
+- Authored and Found in chats: each person's items. Edit changes an item's text (marked edited), Remove deletes it, "from the chat" opens the saved quote, and Add a note writes one of your own.
+- When it starts, any card's `notes` text is split into private authored items (`engine/notes_split.py`); a card is cleared only after the saved items give the text back exactly.
 
 What does not: adding, editing or removing a person, and relations. Those happen in your card files in this version, so the page hides those buttons (`capabilities` in `../HOST.md`).
 

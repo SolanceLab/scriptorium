@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Card notes are now separate items.** Each note has its own Private switch, date and writer. A card shows "Authored" and "Found in chats".
+- **Old notes are split by code, with no model.** The People page's example host does it when it starts, or run `python3 -m engine.notes_split --cards-dir <cards>` (add `--out <results>` if your results folder is not `found` next to it). A line with no date stays undated. A card's notes are cleared only after the saved items give the text back exactly; otherwise the card keeps them. Split items are private.
+- **Field suggestions read the split notes.** `suggest_fields.py` takes them from `found/facts/` next to your cards file (`--found` for another folder). Private notes are not sent to the model unless you add `--include-private`, and split notes start private, so a default run skips a card that has only those and no standing. To read them without Claude, add `--model-cmd` with a command of your own.
+- **The chat quote opens on tap.** Each item found in chats has a "from the chat" button.
+- **For host apps:** the form no longer sends `notes`; add notes with `addFact`; send `authored_text` for search; restore `facts` in `createPerson` on Undo. `openMessage(messageId)` is a new optional method. See `dashboard/HOST.md`.
+
 ## 3.0.0 — 8 December 2026
 
 - **Scriptorium runs on Antechamber's one engine.** The plugin no longer asks for a server address or a key. Run once in a terminal the command it prints (`antechamber connect claude-code --plugin scriptorium …`); it adds Scriptorium's tools to the engine with the same key as Antechamber. Works in Claude Code, Codex and Antigravity.

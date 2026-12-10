@@ -6,7 +6,7 @@
   "scripts": {
     "build:people-page": "node dashboard/example-host/build.mjs",
     "people-page": "node dashboard/example-host/build.mjs && node dashboard/example-host/serve.mjs",
-    "test:dashboard": "vitest run --config dashboard/vitest.config.js && node --test dashboard/tests/serve.test.mjs"
+    "test:dashboard": "vitest run --config dashboard/vitest.config.js && node --test dashboard/tests/serve.test.mjs dashboard/tests/serve-split.test.mjs"
   },
   "devDependencies": {
     "esbuild": "0.27.3",
