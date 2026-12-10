@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.1 — 10 December 2026
+
+- **A People card shows one list.** Items appear newest first in a single list, like the You page, instead of separate Authored and Found in chats sections. Each item has a small source line: who wrote it, or the chat it came from with the quote tap.
+
 ## 3.1.0 — 10 December 2026
 
 - **Card notes are now separate items.** Each note has its own Private switch, date and writer. A card shows "Authored" and "Found in chats".
