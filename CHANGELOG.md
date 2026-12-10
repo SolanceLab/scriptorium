@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.0 — 10 December 2026
 
 - **Card notes are now separate items.** Each note has its own Private switch, date and writer. A card shows "Authored" and "Found in chats".
 - **Old notes are split by code, with no model.** The People page's example host does it when it starts, or run `python3 -m engine.notes_split --cards-dir <cards>` (add `--out <results>` if your results folder is not `found` next to it). A line with no date stays undated. A card's notes are cleared only after the saved items give the text back exactly; otherwise the card keeps them. Split items are private.
