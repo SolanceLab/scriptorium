@@ -22,7 +22,7 @@ describe('capabilities.editCards = false', () => {
     expect(labels).not.toContain('+ Add person')
     expect(labels).not.toContain('Edit')
     expect(labels).not.toContain('Remove')
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     expect(el.textContent).toContain('likes tea')
     expect(buttons(el)).toContain('Edit')       // a fact can still be edited and removed
     expect(buttons(el)).toContain('Remove')

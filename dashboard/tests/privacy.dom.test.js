@@ -65,7 +65,7 @@ describe('People: private facts', () => {
     expect(el.textContent).toContain('All private')
     expect(el.textContent).toContain('New facts start private. 1 of 2 facts is shared.')   // before the facts are opened
     expect(adapter.listFacts).not.toHaveBeenCalled()
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     expect(factSwitch(el, 'Likes tea.').checked).toBe(true)
     expect(factSwitch(el, 'Moved to Porto.').checked).toBe(false)
     expect(el.textContent).toContain('1 of 2 facts is shared.')
@@ -75,7 +75,7 @@ describe('People: private facts', () => {
     const { db, adapter } = peopleStore()
     setHost({ adapter })
     const first = await mount(People)
-    await click(first.el, 'Found in chats')
+    await click(first.el, 'Facts')
     await flip(cardSwitch(first.el))
     expect(adapter.setPersonPrivate).toHaveBeenCalledWith('p1', false)
     expect(first.el.textContent).toContain('All shared')
@@ -88,7 +88,7 @@ describe('People: private facts', () => {
     const again = await mount(People)
     expect(cardSwitch(again.el).checked).toBe(false)
     expect(again.el.textContent).toContain('New facts start shared. 0 of 2 facts are private.')   // on load
-    await click(again.el, 'Found in chats')
+    await click(again.el, 'Facts')
     expect(factSwitch(again.el, 'Moved to Porto.').checked).toBe(false)
   })
 
@@ -104,7 +104,7 @@ describe('People: private facts', () => {
     adapter.listFacts.mockImplementation(real)
     setHost({ adapter })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')               // the slow read starts
+    await click(el, 'Facts')               // the slow read starts
     await flip(cardSwitch(el))                      // all shared, then a fresh read
     await act(async () => { release() })
     await act(async () => {})
@@ -127,7 +127,7 @@ describe('People: private facts', () => {
       const { db, adapter } = peopleStore(shared ? { all_private: false } : {})
       setHost({ adapter })
       const { el } = await mount(People)
-      await click(el, 'Found in chats')
+      await click(el, 'Facts')
       await type(el.querySelector('input[aria-label="Add a fact"]'), 'Plays the cello.')
       await click(el, 'Add')
       expect(adapter.addFact).toHaveBeenCalledWith('p1', 'Plays the cello.')
@@ -144,7 +144,7 @@ describe('People: private facts', () => {
     adapter.addFact.mockImplementationOnce(async (...a) => { await new Promise((r) => { release = r }); return real(...a) })
     setHost({ adapter })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     const input = el.querySelector('input[aria-label="Add a fact"]')
     await type(input, 'Plays the cello.')
     const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -172,7 +172,7 @@ describe('People: private facts', () => {
     const { adapter } = peopleStore()
     setHost({ adapter })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     await flip(cardSwitch(el))                      // all shared
     await flip(factSwitch(el, 'Likes tea.'))        // this one private again
     expect(adapter.setFactPrivate).toHaveBeenCalledWith('f1', true)
@@ -195,7 +195,7 @@ describe('People: private facts', () => {
   it('a host without the privacy methods shows no switches', async () => {
     setHost({ adapter: fakeAdapter() })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     expect(el.querySelector('input[role="switch"]')).toBe(null)
     expect(el.querySelector('input[aria-label="Add a fact"]')).toBe(null)
     expect(el.textContent).not.toContain('always readable')

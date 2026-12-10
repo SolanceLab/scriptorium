@@ -27,21 +27,39 @@ const quoteButton = (el) => [...el.querySelectorAll('button')].find((b) => b.tex
 async function open(adapter, labels) {
   setHost({ adapter, labels })
   const { el } = await mount(People)
-  await click(el, 'Found in chats')
+  await click(el, 'Facts')
   return el
 }
 
 describe('card items', () => {
-  it('shows Authored and Found in chats, newest first, with who wrote each note', async () => {
-    const el = await open(adapterWith(), { ownerName: 'Maya', agents: { agent_7: 'Ada' } })
-    const authored = section(el, 'Authored').textContent
-    expect(authored).toContain('by Maya')
-    expect(authored).toContain('by Ada')
-    expect(authored).toContain('by agent_9')
-    expect(authored.indexOf('Newer note.')).toBeLessThan(authored.indexOf('Older note.'))
-    expect(authored).not.toContain('Keeps bees.')
-    expect(section(el, 'Found in chats').textContent).toContain('Keeps bees.')
-    expect(section(el, 'Found in chats').textContent).not.toContain('Newer note.')
+  it('shows every item in one list, said_on then created_at newest first, undated last', async () => {
+    const items = [
+      { id: 'u1', fact: 'Undated.', origin: 'authored', created_at: '2026-11-01' },
+      { id: 'c1', fact: 'Chat in May.', said_on: '2026-05-01', created_at: '2026-05-02' },
+      { id: 'a1', fact: 'Note in October.', said_on: '2026-10-01', origin: 'authored', created_at: '2026-10-01' },
+      { id: 'a2', fact: 'Later note in May.', said_on: '2026-05-01', origin: 'authored', created_at: '2026-05-03' },
+    ]
+    const el = await open(adapterWith({ listFacts: vi.fn(async () => ({ facts: items })) }))
+    expect(el.querySelectorAll('section')).toHaveLength(1)
+    const text = section(el, 'Facts').textContent
+    const at = ['Note in October.', 'Later note in May.', 'Chat in May.', 'Undated.'].map((t) => text.indexOf(t))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it('says under each item where it came from', async () => {
+    const items = [
+      ...ITEMS,
+      { id: 'a4', fact: 'No writer known.', origin: 'authored', author: 'unknown' },
+      { id: 'a5', fact: 'No writer given.', said_on: '2026-07-01', origin: 'authored' },
+    ]
+    const el = await open(adapterWith({ listFacts: vi.fn(async () => ({ facts: items })) }), { ownerName: 'Maya', agents: { agent_7: 'Ada' } })
+    const lines = [...section(el, 'Facts').querySelectorAll('p')].map((p) => p.textContent)
+    expect(lines).toEqual(expect.arrayContaining([
+      'Written by you · 2026-09-01', 'Written by Ada · 2026-10-05', 'Written by unknown · 2026-08-01',
+      'Written by unknown · 2026-07-01', 'Written by unknown', 'From the chat on 2026-10-01',
+    ]))
+    expect([...el.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'from the chat')).toHaveLength(1)
   })
 
   it('the quote opens and closes with a button, and is not a hover title', async () => {
@@ -55,7 +73,6 @@ describe('card items', () => {
     expect(el.textContent).not.toContain('Open the full message')
     await click(el, 'from the chat')
     expect(el.textContent).not.toContain('I keep bees')
-    expect(section(el, 'Authored').textContent).not.toContain('from the chat')
   })
 
   it('a host with openMessage gets a link to the full message', async () => {
@@ -162,30 +179,15 @@ describe('card items', () => {
     expect(el.textContent).toContain('Alma')
   })
 
-  it('an old note with no date says undated and keeps its place', async () => {
+  it('undated notes go last and keep the order the host sent', async () => {
     const items = [
-      { id: 'u1', fact: 'Top line.', said_on: '', origin: 'authored' },
-      { id: 'd1', fact: 'May note.', said_on: '2026-05-01', origin: 'authored' },
-      { id: 'u2', fact: 'Under May.', origin: 'authored' },
-      { id: 'd2', fact: 'April note.', said_on: '2026-04-01', origin: 'authored' },
-      { id: 'd3', fact: 'Added later.', said_on: '2026-10-01', origin: 'authored' },
-    ]
-    const el = await open(adapterWith({ listFacts: vi.fn(async () => ({ facts: items })) }))
-    const text = section(el, 'Authored').textContent
-    const at = ['Top line.', 'Added later.', 'May note.', 'Under May.', 'April note.'].map((t) => text.indexOf(t))
-    expect(at).toEqual([...at].sort((a, b) => a - b))
-    expect(text.match(/undated/g)).toHaveLength(2)
-  })
-
-  it('undated notes keep their order when the dated notes around them are sorted', async () => {
-    const items = [
+      { id: 'u1', fact: 'First undated.', said_on: '', origin: 'authored' },
       { id: 'd1', fact: 'April note.', said_on: '2026-04-01', origin: 'authored' },
-      { id: 'u1', fact: 'First undated.', origin: 'authored' },
-      { id: 'd2', fact: 'May note.', said_on: '2026-05-01', origin: 'authored' },
       { id: 'u2', fact: 'Second undated.', origin: 'authored' },
+      { id: 'd2', fact: 'May note.', said_on: '2026-05-01', origin: 'authored' },
     ]
     const el = await open(adapterWith({ listFacts: vi.fn(async () => ({ facts: items })) }))
-    const text = section(el, 'Authored').textContent
+    const text = section(el, 'Facts').textContent
     const at = ['May note.', 'April note.', 'First undated.', 'Second undated.'].map((t) => text.indexOf(t))
     expect(at).toEqual([...at].sort((a, b) => a - b))
   })

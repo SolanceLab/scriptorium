@@ -1,6 +1,6 @@
 // Scriptorium — Copyright (c) 2026 House of Solance. PolyForm Noncommercial 1.0.0. Required Notice: Copyright (c) 2026 House of Solance (https://github.com/SolanceLab)
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { notesNewestFirst, isAuthored, itemsNewestFirst, authorName } from './peopleNotes'
+import { notesNewestFirst, isAuthored } from './peopleNotes'
 import { useHost } from '../host.js'
 import { allSwitchLine, isPrivate } from './privacy.js'
 
@@ -103,7 +103,7 @@ function ConnectionChip({ c }) {
   )
 }
 
-// The items of one card, shared by its two sections and the card's privacy switch (which counts them).
+// The items of one card, shared by its list and the card's privacy switch (which counts them).
 function useFoundFacts(personId, version, onItems) {
   const { adapter } = useHost()
   const [facts, setFacts] = useState(null)
@@ -204,8 +204,24 @@ function withCard(held, now) {
   return [...kept, ...left]
 }
 
-// A card's items in two sections: "Authored" (notes someone wrote) and "Found in chats" (what the nightly reader
-// found, DECISIONS found-in-chats-shape). Loaded only when opened, so the page doesn't ask for every card at once.
+// The host's order: said_on newest first with undated last, then created_at newest first.
+const descending = (a, b) => (a === b ? 0 : a < b ? 1 : -1)
+const byDay = (a, b) => descending(String(a.said_on || ''), String(b.said_on || '')) || descending(String(a.created_at || ''), String(b.created_at || ''))
+
+// The line under an item: who wrote it, or the chat it came from.
+function sourceLine(f, labels) {
+  if (isAuthored(f)) {
+    // No author, or an agent the host gave no name for, reads "unknown".
+    const who = f.author === 'owner' ? 'you' : labels?.agents?.[f.author] || 'unknown'
+    return 'Written by ' + who + (f.said_on ? ' · ' + f.said_on : '')
+  }
+  // A fact typed by hand before items had an origin has no chat behind it.
+  if (f.source === 'added by hand') return 'Added by hand' + (f.said_on ? ' · ' + f.said_on : '')
+  return f.said_on ? 'From the chat on ' + f.said_on : 'From a chat'
+}
+
+// A card's items in one list: notes someone wrote and what the nightly reader found in chats. Loaded only when
+// opened, so the page doesn't ask for every card at once.
 function CardItems({ found, canPrivate = false }) {
   const { adapter, labels } = useHost()
   const { personId, facts, error, setError, load } = found
@@ -255,16 +271,7 @@ function CardItems({ found, canPrivate = false }) {
     } finally { setBusy(null) }
   }
 
-  const authored = facts && itemsNewestFirst(facts.filter(isAuthored))
-  const fromChats = facts && itemsNewestFirst(facts.filter(f => !isAuthored(f)))
-
-  const header = (title, list) => (
-    <button type="button" onClick={toggle} aria-expanded={open} className={labelClasses + ' min-h-[44px] flex items-center gap-1.5 hover:text-[color:var(--page)] transition-colors'}>
-      <span>{title}</span>
-      {list && <span className={metaClasses}>{list.length}</span>}
-      <span className="text-[color:var(--page-faint)] normal-case tracking-normal">{open ? '▾' : '▸'}</span>
-    </button>
-  )
+  const items = facts && [...facts].sort(byDay)
 
   const row = (f) => {
     const mine = isAuthored(f)
@@ -272,7 +279,6 @@ function CardItems({ found, canPrivate = false }) {
     const Field = mine ? 'textarea' : 'input'
     return (
       <div key={f.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
-        <span className={metaClasses + ' shrink-0 sm:pt-0.5'}>{f.said_on || 'undated'}</span>
         <div className="min-w-0 flex-1">
           {isEditing ? (
             <div className="flex gap-2">
@@ -284,12 +290,11 @@ function CardItems({ found, canPrivate = false }) {
           ) : (
             <p className={'text-sm text-[color:var(--page)] font-[Söhne,sans-serif] break-words' + (mine ? ' whitespace-pre-wrap' : '')}>
               {f.fact}
-              {!mine && f.source && <span className={faint}> · {/^chat\b/.test(f.source) ? 'chat' : f.source}</span>}
+              {!mine && f.source && f.source !== 'added by hand' && !/^chat\b/.test(f.source) && <span className={faint}> · {f.source}</span>}
               {f.status === 'edited' && <span className={faint}> · edited</span>}
             </p>
           )}
-          {mine && <p className={'text-xs ' + faint}>by {authorName(f, labels)}</p>}
-          {/* A fact typed by hand before items had an origin has no chat behind it. */}
+          <p className={'text-xs ' + faint}>{sourceLine(f, labels)}</p>
           {!mine && f.source !== 'added by hand' && <ChatQuote item={f} onError={setError} />}
         </div>
         {!isEditing && (
@@ -312,12 +317,17 @@ function CardItems({ found, canPrivate = false }) {
 
   return (
     <div className="pt-2 border-t border-[color:var(--rule-dim)]">
-      <section aria-label="Authored">
-        {header('Authored', authored)}
+      <section aria-label="Facts">
+        <button type="button" onClick={toggle} aria-expanded={open} className={labelClasses + ' min-h-[44px] flex items-center gap-1.5 hover:text-[color:var(--page)] transition-colors'}>
+          <span>Facts</span>
+          {items && <span className={metaClasses}>{items.length}</span>}
+          <span className="text-[color:var(--page-faint)] normal-case tracking-normal">{open ? '▾' : '▸'}</span>
+        </button>
         {open && (
-          <div className="mt-1 mb-2 flex flex-col gap-2">
-            {authored && authored.length === 0 && <p className={emptyLine}>No notes yet.</p>}
-            {authored && authored.map(row)}
+          <div className="space-y-2 mt-1">
+            {facts === null && !error && <p className={emptyLine}>Loading…</p>}
+            {items && items.length === 0 && <p className={emptyLine}>No notes yet.</p>}
+            {items && items.map(row)}
             {canAdd && (
               <div className="flex gap-2">
                 {tall ? <textarea {...addBox} rows={4} autoFocus /> : (
@@ -328,16 +338,6 @@ function CardItems({ found, canPrivate = false }) {
                 <button onClick={add} disabled={busy === 'add' || !adding.trim()} className={goldButton}>Add a note</button>
               </div>
             )}
-          </div>
-        )}
-      </section>
-      <section aria-label="Found in chats">
-        {header('Found in chats', fromChats)}
-        {open && (
-          <div className="space-y-2 mt-1">
-            {facts === null && !error && <p className={emptyLine}>Loading…</p>}
-            {fromChats && fromChats.length === 0 && <p className={emptyLine}>Nothing found in chats yet.</p>}
-            {fromChats && fromChats.map(row)}
           </div>
         )}
       </section>

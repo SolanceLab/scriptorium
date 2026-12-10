@@ -43,12 +43,12 @@ describe('People page', () => {
     expect(adapter.decideSuggestion).toHaveBeenCalledWith('held-abc', 'accept')
   })
 
-  it('accepting a fact reloads an already open Found in chats panel', async () => {
+  it('accepting a fact reloads an already open facts list', async () => {
     const FACT = { id: 'held-abc', kind: 'fact', person_id: 'p1', person_name: 'Alma', value: { fact: 'Plays cello.', why: 'check by hand' }, quote: 'q' }
     const adapter = fakeAdapter({ listSuggestions: async () => ({ suggestions: [FACT] }) })
     setHost({ adapter })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     const before = adapter.listFacts.mock.calls.length
     await click(el, 'Accept')
     expect(adapter.listFacts.mock.calls.length).toBeGreaterThan(before)
@@ -64,22 +64,22 @@ describe('People page', () => {
     expect(adapter.listPeople.mock.calls.length).toBe(before + 1)
   })
 
-  it('Found in chats loads facts and Remove calls removeFact', async () => {
+  it('The facts list loads facts and Remove calls removeFact', async () => {
     const adapter = fakeAdapter()
     setHost({ adapter })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     expect(adapter.listFacts).toHaveBeenCalledWith('p1')
     expect(el.textContent).toContain('likes tea')
     await click(el.querySelector('.space-y-2.mt-1'), 'Remove')
     expect(adapter.removeFact).toHaveBeenCalledWith('f1')
   })
 
-  it('Found in chats Edit then Save calls editFact', async () => {
+  it('A fact: Edit then Save calls editFact', async () => {
     const adapter = fakeAdapter()
     setHost({ adapter })
     const { el } = await mount(People)
-    await click(el, 'Found in chats')
+    await click(el, 'Facts')
     const facts = el.querySelector('.space-y-2.mt-1')
     await click(facts, 'Edit')
     await click(facts, 'Save')
