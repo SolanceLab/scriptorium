@@ -209,7 +209,7 @@ function SourceTitle({ source }) {
   )
 }
 
-function Fact({ fact, sections, save, busy, toCheck = false }) {
+function Fact({ fact, sections, save, busy, toCheck = false, toReview = false }) {
   const [draft, setDraft] = useState(null)
   const [removing, setRemoving] = useState(false)
   const { source } = fact
@@ -252,6 +252,9 @@ function Fact({ fact, sections, save, busy, toCheck = false }) {
         <div className="flex flex-wrap items-center gap-2">
           {toCheck && (
             <button className={button} disabled={busy} onClick={() => save({ op: 'keep_fact', id: fact.id })}>Keep</button>
+          )}
+          {toReview && (
+            <button className={button} disabled={busy} onClick={() => save({ op: 'approve_fact', id: fact.id })}>Approve</button>
           )}
           <button className={button} onClick={() => setDraft(fact.fact)}>Edit</button>
           <button className={button} disabled={busy} onClick={() => {
@@ -324,29 +327,28 @@ function AllSwitch({ facts, allPrivate, save, busy }) {
   )
 }
 
-function Facts({ facts, sections, save, busy, allPrivate }) {
+function Facts({ facts: allFacts, sections, save, busy, allPrivate }) {
   const [category, setCategory] = useState('all')
   const [visibility, setVisibility] = useState('all')
   const [order, setOrder] = useState('newest')
-  const doubted = fact => fact.check?.state === 'doubt'
-  // Offered while there is something to check, and kept while it is the chosen filter.
-  const offerCheck = category === 'check' || facts.some(doubted)
+  const reviewed = allFacts.filter(fact => fact.reviewed_on)
+  // A doubted fact is listed under To check only; it keeps its reviewed_on.
+  const facts = reviewed.filter(fact => fact.check?.state !== 'doubt')
   const shown = facts.filter(fact => (
-    category === 'all' || (category === 'check' ? doubted(fact) : category === 'section:' + fact.section)
+    category === 'all' || category === 'section:' + fact.section
   ) && (
     visibility === 'all' || (visibility === 'private') === (fact.private !== false)
   )).sort((a, b) => (order === 'newest' ? -1 : 1) * factDay(a).localeCompare(factDay(b)))
   return (
     <section className={panel} aria-labelledby="facts">
       <h2 id="facts" className="text-xl font-medium">Facts</h2>
-      <AllSwitch facts={facts} allPrivate={allPrivate} save={save} busy={busy} />
+      <AllSwitch facts={allFacts} allPrivate={allPrivate} save={save} busy={busy} />
       <div className="flex flex-wrap gap-3">
         <label className="flex flex-wrap items-center gap-2 text-sm">
           Category
           <select aria-label="Filter by category" className={control} value={category} onChange={e => setCategory(e.target.value)}>
             <option value="all">All</option>
             {sections.map(s => <option key={s.id} value={'section:' + s.id}>{s.name}</option>)}
-            {offerCheck && <option value="check">To check</option>}
           </select>
         </label>
         <label className="flex flex-wrap items-center gap-2 text-sm">
@@ -365,7 +367,11 @@ function Facts({ facts, sections, save, busy, allPrivate }) {
           </select>
         </label>
       </div>
-      {shown.length === 0 ? <p className={meta}>No facts to show.</p> : (
+      {shown.length === 0 ? (
+        <p className={meta}>
+          {reviewed.length === 0 ? 'No reviewed facts yet. Approve facts in To review to see them here.' : 'No facts to show.'}
+        </p>
+      ) : (
         <ul className="space-y-3">{shown.map(fact => (
           <Fact key={fact.id} fact={fact} sections={sections} save={save} busy={busy} />
         ))}</ul>
@@ -507,6 +513,8 @@ export default function You() {
   }
 
   const doubted = doc ? doc.facts.filter(fact => fact.check?.state === 'doubt') : []
+  const unreviewed = doc ? doc.facts.filter(fact => !fact.reviewed_on && fact.check?.state !== 'doubt')
+    .sort((a, b) => factDay(b).localeCompare(factDay(a))) : []
   const combinedOldNames = [...new Set([
     ...engineOldNames,
     ...(Array.isArray(doc?.allowed_channels) ? doc.allowed_channels : []),
@@ -546,6 +554,17 @@ export default function You() {
             <p className={meta}>These facts may not say what your words say. Keep, edit or remove each one.</p>
             <ul className="space-y-3">{doubted.map(fact => (
               <Fact key={fact.id} fact={fact} sections={doc.sections} save={save} busy={busy} toCheck />
+            ))}</ul>
+          </section>
+        )}
+        {unreviewed.length > 0 && (
+          <section className={panel} aria-labelledby="to-review">
+            <h2 id="to-review" className="text-xl font-medium">To review · {unreviewed.length}</h2>
+            <p className={meta}>
+              New facts from your chats. Approve the ones you have read; editing or changing privacy keeps them here.
+            </p>
+            <ul className="space-y-3">{unreviewed.map(fact => (
+              <Fact key={fact.id} fact={fact} sections={doc.sections} save={save} busy={busy} toReview />
             ))}</ul>
           </section>
         )}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0 — 11 December 2026
+
+- **The You page has a To review list.** New facts from your chats wait there until you press Approve; Facts shows only the ones you have approved or kept. Editing a fact, moving it or changing its privacy does not approve it.
+- **After the upgrade, your existing facts start in To review.** Facts marked to check stay in To check.
+- **For host apps:** `{ op: 'approve_fact', id }` sets `reviewed_on` on a fact, and so does `keep_fact`. See `dashboard/HOST.md`.
+
 ## 3.1.1 — 10 December 2026
 
 - **A People card shows one list.** Items appear newest first in a single list, like the You page, instead of separate Authored and Found in chats sections. Each item has a small source line: who wrote it, or the chat it came from with the quote tap.

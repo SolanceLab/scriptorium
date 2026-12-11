@@ -9,7 +9,9 @@ Each fact carries `private` (true or false; a fact without it is private), and
 `{ op: 'set_private', id, private }` changes it. The notebook also returns
 `all_private`, the saved default every writer gives a new fact (true when
 missing); `{ op: 'set_all_private', private }` sets every fact and that default
-in one write. A host's recall filter reads the
+in one write. A fact with no `reviewed_on` is unreviewed;
+`{ op: 'approve_fact', id }` and `{ op: 'keep_fact', id }` set it to today's date.
+A host's recall filter reads the
 flag on the fact, not its section: sections only sort, and have no privacy of
 their own. Starting pages carry no flag.
 

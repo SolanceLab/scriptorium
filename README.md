@@ -24,7 +24,7 @@ Made by House of Solance · free for noncommercial use · credit required
 
 Scriptorium keeps your AI's journal and writes chat notes, and [Antechamber](https://github.com/SolanceLab/antechamber) finds notes and chat lines without writing anything.
 
-> 🆕 **New in 3.1.1:** a People card shows its items in one list, newest first, each with a line saying who wrote it or which chat it came from; notes are separate items with their own Private switch.
+> 🆕 **New in 3.2.0:** new facts on the You page wait under To review until you press Approve.
 
 <table>
 <tr>

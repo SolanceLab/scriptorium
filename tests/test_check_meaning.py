@@ -116,6 +116,23 @@ class CheckMeaning(unittest.TestCase):
                          ("automatic", {"state": "ok", "why": "kept by you", "checked_on": today}))
         self.assertEqual(b["check"], {"state": "ok", "why": "edited by you", "checked_on": today})
 
+    def test_only_approve_and_keep_mark_a_fact_reviewed(self):
+        self.notebook(fact("a"), fact("b"))
+        reviewed = lambda: [f.get("reviewed_on") for f in user_info.read(self.out)["facts"]]
+        self.change(op="edit_fact", id="a", text="My own words.")
+        self.change(op="move_fact", id="a", section="work")
+        self.change(op="set_private", id="a", private=False)
+        self.change(op="set_all_private", private=True)
+        self.assertEqual(reviewed(), [None, None])
+        today = dt.date.today().isoformat()
+        self.change(op="approve_fact", id="a")
+        self.assertEqual(reviewed(), [today, None])
+        self.change(op="keep_fact", id="b")
+        self.assertEqual(reviewed(), [today, today])
+        self.assertEqual(user_info.view(user_info.read(self.out))["facts"][0]["reviewed_on"], today)
+        with self.assertRaisesRegex(user_info.rr.RosterError, "unknown fact"):
+            self.change(op="approve_fact", id="zz")
+
     def test_bad_reply_is_retried_once_then_left(self):
         self.notebook(fact("a"), fact("b"))
         self.replies = ["not JSON", "{}"]

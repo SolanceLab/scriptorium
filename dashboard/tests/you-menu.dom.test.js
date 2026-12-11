@@ -7,7 +7,7 @@ import manifest from '../you-manifest.js'
 
 const fact = (id, extra) => ({
   id, section: 'about', fact: 'Fact ' + id + '.', quote: 'Quote ' + id + '.', status: 'automatic', private: true,
-  recorded_on: '2026-10-09',
+  recorded_on: '2026-10-09', reviewed_on: '2026-10-09',
   source: { site: 'claude', title: 'Chat ' + id, conversation_id: 'c-' + id, message_id: 'm' }, ...extra,
 })
 const notebook = {
@@ -18,7 +18,7 @@ const notebook = {
     fact('b', { said_on: '2026-10-01', section: 'work', private: false,
       source: { site: 'chatgpt', title: 'Chat b', conversation_id: 'c-b', message_id: 'm' } }),
     // No said_on: ordered by the day it was recorded.
-    fact('c', { check: { state: 'doubt', why: 'No.', checked_on: '2026-10-03' },
+    fact('c', {
       source: { site: 'grok', title: 'Chat c', conversation_id: 'c-c', message_id: 'm' } }),
   ],
 }
@@ -40,7 +40,7 @@ async function show(changeNotebook = vi.fn()) {
   return mount(You)
 }
 
-it('filters by category, To check and visibility, and orders by date', async () => {
+it('filters by category and visibility, and orders by date', async () => {
   const { el, unmount } = await show()
   try {
     expect(shown(el)).toBe('cab')
@@ -48,8 +48,6 @@ it('filters by category, To check and visibility, and orders by date', async () 
     expect(shown(el)).toBe('bac')
     await choose(el, 'Filter by category', 'section:work')
     expect(shown(el)).toBe('b')
-    await choose(el, 'Filter by category', 'check')
-    expect(shown(el)).toBe('c')
     await choose(el, 'Filter by category', 'all')
     await choose(el, 'Filter by visibility', 'public')
     expect(shown(el)).toBe('b')
